@@ -313,7 +313,7 @@ func TestLiveUserManagement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.UID != "go-made" || u.Email != "GoMade@Example.com" || u.DisplayName != "سارة" || u.ProviderID != "firebase" ||
+	if u.UID != "go-made" || u.Email != "gomade@example.com" || u.DisplayName != "سارة" || u.ProviderID != "firebase" ||
 		len(u.ProviderUserInfo) != 1 || u.ProviderUserInfo[0].ProviderID != "password" || u.UserMetadata.CreationTimestamp == 0 || u.TokensValidAfterMillis == 0 {
 		t.Fatalf("record: %+v", u)
 	}

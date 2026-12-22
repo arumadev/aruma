@@ -126,7 +126,7 @@ test('user management returns official UserRecords and error codes', async () =>
   const created = await auth.createUser({ uid: 'admin-made', email: 'Made@Example.com', password: 'secret1', displayName: 'سارة', photoURL: 'https://example.com/p.png' });
   assert.ok(created instanceof UserRecord);
   assert.equal(created.uid, 'admin-made');
-  assert.equal(created.email, 'Made@Example.com');
+  assert.equal(created.email, 'made@example.com'); // kept in lower case, as Firebase does
   assert.equal(created.passwordHash, undefined, 'the placeholder hash is hidden as firebase-admin hides it');
   assert.equal(created.providerData[0].providerId, 'password');
   assert.ok(created.metadata.creationTime);
