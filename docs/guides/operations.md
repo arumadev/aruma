@@ -17,6 +17,8 @@ The image runs as user `aruma` (uid 10001), applies pending migrations before `s
 
 The port is bound to `127.0.0.1`. To serve other machines, run a TLS proxy (Caddy, nginx) in front, set `ARUMA_PUBLIC_URL` to its `https://` address, and list the proxy in `ARUMA_TRUSTED_PROXIES`. Firestore clients on iOS and Android need the proxy to speak HTTP/2 to Aruma (h2c), as the [Firestore migration guide](firestore-migration.md) describes. The Realtime Database's production-style URLs need the setup in [Realtime Database](#realtime-database) below.
 
+With the containers, a proxy on the same machine does not reach Aruma from `127.0.0.1`: the server sees the Docker network's gateway, the `client_ip` of the `request` lines in `docker compose logs aruma` (often `172.18.0.1`). That is the address to list. `compose.yaml` passes only the variables it names, so `ARUMA_TRUSTED_PROXIES` goes under `environment:` there; in `.env` alone it does nothing.
+
 The `compose.yaml` asks for 65536 open files (`ulimits`). A Docker whose own limit is lower (rootless Docker, some containers and virtual servers) refuses to start the container with `error setting rlimit type 7: operation not permitted`; lower `nofile` under `ulimits:` to that limit.
 
 **Back up** while the server runs. One command writes both halves, which belong together: the dump of the database, and an archive of the Storage files that dump names. Copy both out of the container, then delete them there:
@@ -47,7 +49,7 @@ What the restore brings back is the backup's moment, for everything:
 - Users sign in with the passwords they had then. Sessions begun after the backup are gone: their refresh tokens are refused and those users sign in again. Anything revoked, disabled or changed after the backup (a password, a disabled user, a revoked session, a deleted service account key) is as it was before, so repeat it.
 - ID tokens and service account keys issued before the backup keep working; the signing keys are in the database.
 - Document Database listeners resume: a client whose cache holds documents the backup does not is told so (an existence filter mismatch) and reads the query again.
-- With another `ARUMA_MASTER_KEY` the server starts but cannot open what it encrypted: every sign-in, refresh and console token fails, and the log says `cannot open envelope`. Stop it and start it with the right key: the start under the wrong one changed nothing.
+- With another `ARUMA_MASTER_KEY` the server starts but cannot open what it encrypted: every sign-in, refresh and console token fails, and the log says `cannot open envelope`. Stop it and start it with the right key. A project that issued its first token, or saved a provider or SMTP secret, under the wrong key keeps that secret encrypted with it: rotate its signing keys twice with emergency rotation (Authentication, Settings), which replaces the active key and its successor, and enter the secrets again.
 - A database restored next to an empty or foreign `storage` volume does not start, and its log says which directory it expects.
 
 **Upgrade:** back up, then check out the new tag and rebuild. Migrations run when the server starts. `docker compose up -d --build` stops the old container before it starts the new one, which is what an upgrade from 0.4 needs (see [Realtime Database instance](../reference/configuration.md#realtime-database-instance)).

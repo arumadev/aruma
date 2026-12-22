@@ -76,6 +76,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stdout, version)
 		return nil
 	case "serve":
+		if len(args) > 1 {
+			// "serve --config file" would otherwise run without the file, unnoticed.
+			return fmt.Errorf("serve takes no arguments, got %q; --config goes before the command: aruma --config <file> serve", args[1])
+		}
 		cfg, err := load()
 		if err != nil {
 			return err

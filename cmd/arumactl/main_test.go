@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -154,6 +156,38 @@ func TestDeveloperFlow(t *testing.T) {
 
 // Review L-6: secret files are private even when they already existed with wider modes, and
 // a symlink at the path is replaced rather than followed.
+// A key file that cannot be saved is found out before the key is created: the private key exists
+// nowhere else, so it would be lost while the key still counted.
+func TestKeyIsNotCreatedWhenItCannotBeSaved(t *testing.T) {
+	base, token := server(t)
+	h := &harness{t: t, env: map[string]string{"ARUMA_SERVER": base, "ARUMA_TOKEN": token}}
+	h.must("", "projects", "create", "chat-app")
+	h.must("", "sa", "create", "--project", "chat-app", "sa-one")
+	email := "sa-one@chat-app.sa.127.0.0.1"
+	dir := t.TempDir()
+	if _, err := h.run("", "sa", "keys", "create", "--project", "chat-app", email, "--out", filepath.Join(dir, "missing", "key.json")); err == nil {
+		t.Fatal("saved into a directory that does not exist")
+	}
+	for i := range 10 { // every one of the account's ten places is still free
+		h.must("", "sa", "keys", "create", "--project", "chat-app", email, "--out", filepath.Join(dir, fmt.Sprintf("key%d.json", i)))
+	}
+}
+
+func TestListsFollowPages(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := `{"projects":[{"projectId":"page-one"}],"nextPageToken":"t"}`
+		if r.URL.Query().Get("pageToken") == "t" {
+			body = `{"projects":[{"projectId":"page-two"}],"nextPageToken":""}`
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	defer ts.Close()
+	h := &harness{t: t, env: map[string]string{"ARUMA_SERVER": ts.URL, "ARUMA_TOKEN": "aruma_pat_x"}}
+	if out := h.must("", "projects", "list"); !strings.Contains(out, "page-one") || !strings.Contains(out, "page-two") {
+		t.Fatalf("projects list shows one page only:\n%s", out)
+	}
+}
+
 func TestWritePrivate(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "elsewhere")

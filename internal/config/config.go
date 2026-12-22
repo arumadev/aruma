@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"net/url"
@@ -520,7 +521,8 @@ func read(path string, getenv func(string) string) (*Config, error) {
 		}
 		dec := yaml.NewDecoder(strings.NewReader(string(b)))
 		dec.KnownFields(true)
-		if err := dec.Decode(&c); err != nil {
+		// A file with no settings, only comments for instance, leaves the defaults.
+		if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("config: %s: %w", path, err)
 		}
 	}
@@ -765,14 +767,25 @@ func (c *Config) validate() error {
 		errs = append(errs, errors.New("public_url (ARUMA_PUBLIC_URL) is required"))
 	} else if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs = append(errs, fmt.Errorf("public_url %q must be an absolute http(s) URL", c.PublicURL))
+	} else if u.User != nil {
+		// Not echoed: it would put the password in the log.
+		errs = append(errs, errors.New("public_url must not have a user name or password"))
 	} else if u.Path != "" && u.Path != "/" {
 		errs = append(errs, fmt.Errorf("public_url %q must not have a path", c.PublicURL))
+	} else if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		errs = append(errs, fmt.Errorf("public_url %q must not have a query or a fragment", c.PublicURL))
+	} else if u.Hostname() == "" || strings.Contains(u.Host, "*") || !validPort(u.Port(), true) {
+		errs = append(errs, fmt.Errorf("public_url %q must name a host, and a port from 1 to 65535 if any", c.PublicURL))
 	} else {
 		u.Path = ""
 		c.publicURL = u
 		if c.ProjectDomain == "" {
 			c.ProjectDomain = u.Hostname()
 		}
+	}
+
+	if d := c.ProjectDomain; strings.ContainsAny(d, "/@?#*, \t") || strings.Contains(d, ":") && net.ParseIP(d) == nil {
+		errs = append(errs, fmt.Errorf("project_domain %q must be a host name such as aruma.example.com, without scheme or port", d))
 	}
 
 	if c.MasterKey == "" {
@@ -1050,6 +1063,15 @@ func validDomain(d string) bool {
 		}
 	}
 	return true
+}
+
+// validPort reports whether p is a TCP port number; an empty one is valid when optional.
+func validPort(p string, optional bool) bool {
+	if p == "" {
+		return optional
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	return err == nil && n > 0
 }
 
 // MasterKeyBytes returns the decoded master key.

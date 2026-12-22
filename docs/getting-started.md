@@ -14,7 +14,7 @@ You need Docker with Compose and `openssl`. `compose.yaml` runs Aruma and Postgr
 git clone --branch v0.5.1 https://github.com/arumadev/aruma.git
 cd aruma
 printf 'ARUMA_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env
-docker compose up -d
+docker compose up -d --wait
 docker compose logs aruma | grep code
 ```
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -68,8 +69,20 @@ func (c *cli) projectsList(api *client) error {
 	var out struct {
 		Projects []project `json:"projects"`
 	}
-	if err := api.call("GET", "/projects", url.Values{"pageSize": {"1000"}}, nil, &out); err != nil {
-		return err
+	out.Projects = []project{} // [] in --json, not null
+	for q := (url.Values{"pageSize": {"1000"}}); ; {
+		var page struct {
+			Projects      []project `json:"projects"`
+			NextPageToken string    `json:"nextPageToken"`
+		}
+		if err := api.call("GET", "/projects", q, nil, &page); err != nil {
+			return err
+		}
+		out.Projects = append(out.Projects, page.Projects...)
+		if page.NextPageToken == "" {
+			break
+		}
+		q.Set("pageToken", page.NextPageToken)
 	}
 	rows := make([][]string, 0, len(out.Projects))
 	for _, p := range out.Projects {
@@ -128,8 +141,20 @@ func (c *cli) appsList(api *client, args []string) error {
 	var out struct {
 		Apps []app `json:"apps"`
 	}
-	if err := api.call("GET", "/projects/"+url.PathEscape(proj)+"/apps", q, nil, &out); err != nil {
-		return err
+	out.Apps = []app{} // [] in --json, not null
+	for {
+		var page struct {
+			Apps          []app  `json:"apps"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := api.call("GET", "/projects/"+url.PathEscape(proj)+"/apps", q, nil, &page); err != nil {
+			return err
+		}
+		out.Apps = append(out.Apps, page.Apps...)
+		if page.NextPageToken == "" {
+			break
+		}
+		q.Set("pageToken", page.NextPageToken)
 	}
 	rows := make([][]string, 0, len(out.Apps))
 	for _, a := range out.Apps {
@@ -202,6 +227,20 @@ func (c *cli) save(out string, r *response, private bool) error {
 	}
 	fmt.Fprintf(c.stdout, "saved %s\n", out)
 	return nil
+}
+
+// checkWritable reports why a file could not be saved at out (a file, or a directory to hold it).
+func checkWritable(out string) error {
+	dir := filepath.Dir(out)
+	if fi, err := os.Stat(out); err == nil && fi.IsDir() {
+		dir = out
+	}
+	f, err := os.CreateTemp(dir, ".arumactl-*")
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	return os.Remove(f.Name())
 }
 
 func (c *cli) keysList(api *client, args []string) error {
@@ -352,6 +391,11 @@ func (c *cli) saKeysCreate(api *client, args []string) error {
 		if id == "" {
 			return fmt.Errorf("no service account %s in project %s", ref, proj)
 		}
+	}
+	// Checked first: a key whose file cannot be written is lost, and still takes one of the
+	// account's ten places.
+	if err := checkWritable(out); err != nil {
+		return err
 	}
 	r, err := api.do("POST", "/projects/"+url.PathEscape(proj)+"/serviceAccounts/"+url.PathEscape(id)+"/keys", nil, nil)
 	if err != nil {

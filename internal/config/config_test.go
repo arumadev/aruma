@@ -141,6 +141,47 @@ func TestRejectsBadValues(t *testing.T) {
 	}
 }
 
+// A public_url that no client could use, or that carries a secret into the log and the config
+// files, is refused, as is a project_domain that is not a host.
+func TestRejectsUnusableAddresses(t *testing.T) {
+	load := func(name, v string) error {
+		m := required()
+		m[name] = v
+		_, err := Load("", env(m))
+		return err
+	}
+	for _, u := range []string{"https://u:hunter2@a.com", "https://a.com?x=1", "https://a.com/#f", "https://:8443", "https://a.com:99999", "https://*.a.com"} {
+		err := load("ARUMA_PUBLIC_URL", u)
+		if err == nil {
+			t.Errorf("public_url %q accepted", u)
+		} else if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("the error shows the password: %v", err)
+		}
+	}
+	for _, u := range []string{"https://a.com/", "https://a.com:8443", "http://[::1]:8080", "http://192.0.2.1"} {
+		if err := load("ARUMA_PUBLIC_URL", u); err != nil {
+			t.Errorf("public_url %q: %v", u, err)
+		}
+	}
+	for _, d := range []string{"https://a.com", "a.com/", "a.com:80", "a b", "*"} {
+		if load("ARUMA_PROJECT_DOMAIN", d) == nil {
+			t.Errorf("project_domain %q accepted", d)
+		}
+	}
+}
+
+func TestFileWithoutSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aruma.yaml")
+	for _, content := range []string{"", "# listen: \":9090\"\n"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path, env(required())); err != nil {
+			t.Errorf("a file holding %q: %v", content, err)
+		}
+	}
+}
+
 func TestPlainHTTPHostIsNotSecure(t *testing.T) {
 	m := required()
 	m["ARUMA_PUBLIC_URL"] = "http://aruma.lan:8080"
