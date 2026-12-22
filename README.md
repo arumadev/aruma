@@ -40,7 +40,7 @@ Behavior is checked against real Firebase and the official emulators, and the of
 
 ## Status
 
-Aruma is pre-1.0. The latest release is [v0.5.1](docs/CHANGELOG.md#v051).
+Aruma is pre-1.0. The latest release is [v0.5.2](docs/CHANGELOG.md#v052).
 
 It fits small and medium projects that can run on **one server** and accept a short outage while that server restarts or is replaced. There is no failover and no second server. The longest continuous load test so far ran 90 minutes. What is not verified yet is listed in [testing](docs/testing.md#what-is-not-verified-yet), and what to do before people depend on a server in [Before you rely on a server](docs/guides/production.md).
 
@@ -59,7 +59,7 @@ It fits small and medium projects that can run on **one server** and accept a sh
 With Docker (Aruma and PostgreSQL 18, nothing else to install):
 
 ```bash
-git clone --branch v0.5.1 https://github.com/arumadev/aruma.git && cd aruma
+git clone --branch v0.5.2 https://github.com/arumadev/aruma.git && cd aruma
 printf 'ARUMA_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env
 docker compose up -d --wait               # builds the image the first time: a few minutes
 docker compose logs aruma | grep code    # the one-time setup code

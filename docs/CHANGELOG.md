@@ -1,6 +1,104 @@
 # Changelog
 
-One section per release, newest first. Each release has an upgrade section when its steps are not obvious. Releases: [v0.5.1](#v051), [v0.5.0](#v050), [v0.4.0](#v040), [v0.4.0-rc.1](#v040-rc1), [v0.3.0](#v030), [v0.2.0](#v020), [v0.1.0](#v010).
+One section per release, newest first. Each release has an upgrade section when its steps are not obvious. Releases: [v0.5.2](#v052), [v0.5.1](#v051), [v0.5.0](#v050), [v0.4.0](#v040), [v0.4.0-rc.1](#v040-rc1), [v0.3.0](#v030), [v0.2.0](#v020), [v0.1.0](#v010).
+
+## v0.5.2
+
+Released 2026-12-22.
+
+Fixes from a deep test of every service: random operations compared with a model, the Firebase
+emulator and the web SDK, requests sent at the same moment, odd input, and the dashboard as an
+operator uses it. Every server should take it, above all one that uses the Realtime Database. Read
+[Upgrading from v0.5.1](#upgrading-from-v051) first: some requests that were accepted are now
+refused.
+
+### Security
+
+- **Realtime Database: a listener kept its access after the data that gave it was gone.** With a rule
+  that looks up a member, a member removed from a room went on receiving its messages until the client
+  reconnected. The listener is now cancelled with the write that removes its access.
+- **Auth: a sign-in with the old password survived a password change.** One that overlapped the change
+  got a session that outlived it. The same held for console sign-ins and CLI tokens. Changes to a user
+  are now decided on the user as it is when they commit.
+- **Cloud Storage: `allow create: if resource == null` did not stop uploads sent at once** from
+  overwriting each other. The rules now decide again when the object changed before the commit.
+- **Realtime Database: a priority could be set without the right to write its node**, beside a child
+  write that was allowed. And a plain link with `?x-http-method-override=DELETE` could delete where the
+  rules allow it; the parameter now counts on a POST only.
+
+### Fixes
+
+**Realtime Database**
+
+- **A listener could miss a saved write for good.** A listener opened on an empty location while
+  someone wrote to it could stay empty until the page was reloaded, although the write was stored. It
+  needed other writes at the same moment: in a test with them, 174 of 200 listeners missed a message,
+  and none do now.
+- **One update of many paths held up every client.** Another client waited 5.5 seconds behind an update
+  of 20,000 paths, and now 0.2 seconds.
+- Priorities were lost with an `ok` in some updates, `update({'.priority': …})` was refused, and
+  `If-None-Match: *` replaced existing data over REST. Data after the JSON object is refused, and a
+  path that is not UTF-8 answers 400.
+
+**Auth**
+
+- **Two profile updates sent at once lost one of them**, with both answered 200.
+- **A password can be linked to the account's own email address**, for example by a user who signed up
+  with Google.
+- An anonymous user upgraded twice at once kept only the second email and password. A first
+  custom-token or Google sign-in sent twice at once answered 500.
+- New emails are stored in lower case, as Firebase does. Existing ones are not changed.
+- Custom claims up to Firebase's 1,000 bytes are accepted whatever they contain.
+
+**Every service and the dashboard**
+
+- Administrative writes on one project that arrive together no longer answer 500 or pass a limit.
+- NUL and invalid UTF-8 in a request answer 400, not 500.
+- A document whose id ends in the name of a method, such as `posts:write`, is reached by its REST path.
+- **Dashboard:** after signing in again in another tab, the first tab saves again without a reload.
+  Publishing rules over ones published since the editor loaded is refused, and your text stays.
+
+### Operations
+
+- **The audit log records the console's changes to Auth and the Realtime Database**, with names and
+  paths, never values. It left them out before.
+- **The server does not start with the wrong `ARUMA_MASTER_KEY`.** It used to start, and projects that
+  issued their first token meanwhile stayed broken.
+- `compose.yaml` gives the server 40 seconds to stop. `public_url` with a password, a query or an
+  impossible port is refused. `arumactl` shows a new key it could not save.
+
+### Performance
+
+- **Queries on a collection that was just filled are fast from the start.** They were slow until
+  PostgreSQL had analyzed the tables. On 100,000 new documents, a query for 1,000 of them went from 6.3
+  seconds to 0.04, and one for the 50 highest from 0.5 seconds to 0.004.
+- **`count()` reads no documents** when an index answers it: a whole collection, an equality, a range.
+  Counting 100,000 documents took about 8 seconds, and takes under 0.1 now. `sum()`, `avg()` and the
+  other counts still read theirs; [benchmarks](benchmarks.md) has the list.
+
+### Documentation
+
+- [Before you rely on a server](guides/production.md) is a checklist for production, and says what
+  Aruma does not suit yet. The operations guide has a nightly backup, a restore drill and alert rules.
+- **Check your Caddy or nginx configuration against the [operations guide](guides/operations.md#the-reverse-proxy).**
+  The Caddy example lacked what Firestore's gRPC clients (mobile apps and Admin SDKs) need, and their
+  listeners hung behind it.
+
+### Upgrading from v0.5.1
+
+1. **Back up, stop the old process, then start the new one** as the
+   [operations guide](guides/operations.md) says. Run `aruma migrate up` first; the Docker image does it.
+2. **From v0.4.0, stop the old process before the new one starts.** Follow
+   [Upgrading from v0.4.0](#upgrading-from-v040); its steps hold for v0.5.2.
+3. **Realtime Database listeners can be cancelled by a data change.** An app whose rules read data
+   should handle the listener's error callback, as on Firebase.
+4. **Realtime Database requests now refused:** a priority on a node that does not exist, `If-Match`
+   together with `If-None-Match`, `If-None-Match: *` on existing data, and the method override
+   parameter on a GET.
+5. **Emails:** an app that compares `token.email` in rules with addresses it stored in mixed case should
+   compare in lower case.
+6. **A lost master key:** the server no longer starts without the right one. The operations guide says
+   what to do when it is gone for good.
 
 ## v0.5.1
 

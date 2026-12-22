@@ -51,8 +51,8 @@ Each [release](https://github.com/arumadev/aruma/releases) has one archive per s
 **Check what you downloaded.** `checksums.txt` lists the SHA-256 of every archive, and each archive has a build attestation that proves it was built by this repository's release workflow:
 
 ```bash
-grep aruma_0.5.1_linux_amd64 checksums.txt | sha256sum --check     # macOS: shasum -a 256 --check
-gh attestation verify aruma_0.5.1_linux_amd64.tar.gz --repo arumadev/aruma
+grep aruma_0.5.2_linux_amd64 checksums.txt | sha256sum --check     # macOS: shasum -a 256 --check
+gh attestation verify aruma_0.5.2_linux_amd64.tar.gz --repo arumadev/aruma
 ```
 
 **Not signed by Apple or Microsoft.** macOS blocks a binary downloaded with a browser until you allow it: `xattr -d com.apple.quarantine aruma arumactl`, or System Settings, Privacy & Security, Open Anyway. Windows SmartScreen may show "Windows protected your PC"; choose More info, then Run anyway. Files fetched with `curl` are not marked on macOS. Docker avoids both.
@@ -348,7 +348,7 @@ The server is down while it is replaced: one process owns the data, so there is 
 With Docker, check out the new tag and rebuild. The old server runs until the last command. Migrations run when the new one starts. `docker compose up -d` stops the old container before it starts the new one, which is what an upgrade from 0.4 needs (see [Realtime Database instance](../reference/configuration.md#realtime-database-instance)).
 
 ```bash
-git fetch --tags && git checkout v0.5.1      # the version you are moving to
+git fetch --tags && git checkout v0.5.2      # the version you are moving to
 docker compose build
 docker compose up -d --wait
 ```
