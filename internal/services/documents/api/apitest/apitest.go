@@ -119,7 +119,8 @@ func New(t testing.TB, o Options) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pat, err := svc.CreateAccessToken(t.Context(), owner, "cli", time.Hour)
+	// The owner's session is not in the database, and a session's token needs it there.
+	pat, err := svc.CreateAccessToken(t.Context(), &authn.Principal{Kind: authn.KindAccount, AccountID: id}, "cli", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
