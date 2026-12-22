@@ -117,7 +117,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rt, ok := parse(path)
+	rt, ok := parse(path, r.URL.EscapedPath())
 	if !ok {
 		// The Admin API (databases, indexes, fields, operations), closed to browsers like every
 		// management path (admin.go).
@@ -167,8 +167,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // parse splits a documents path: /v1/projects/{p}/databases/{d}/documents[/{rel}][:{verb}].
 // Any other path of the surface is the Admin API's: ok is false. A trailing slash is ignored,
-// as production ignores it (f1-list-documents.json trailing_slash_*).
-func parse(path string) (route, bool) {
+// as production ignores it (f1-list-documents.json trailing_slash_*). escaped is the path as sent:
+// a colon sent as %3A in a collection's or a document's id is the id's, so that a document named
+// posts:write is reached by the path an encoder of ids writes.
+func parse(path, escaped string) (route, bool) {
 	tail := strings.TrimPrefix(path, Prefix)
 	project, tail, _ := strings.Cut(tail, "/")
 	tail, ok := strings.CutPrefix(tail, "databases/")
@@ -182,7 +184,7 @@ func parse(path string) (route, bool) {
 	}
 	rt := route{database: "projects/" + project + "/databases/" + database}
 	if i := strings.LastIndexByte(docs, ':'); i >= 0 && !strings.Contains(docs[i:], "/") {
-		if m, ok := verbs[docs[i+1:]]; ok {
+		if m, ok := verbs[docs[i+1:]]; ok && (i == 0 || strings.HasSuffix(escaped, docs[i:])) {
 			rt.verb, docs = m, docs[:i]
 		}
 	}
