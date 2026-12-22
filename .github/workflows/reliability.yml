@@ -1,0 +1,80 @@
+name: reliability
+
+# What is too long for every pull request: servers killed while clients write (tools/*-chaos), new
+# input for every fuzz target, and a check that the release the README names can be installed. The
+# seed is the run's number, so each night tries other operations; the log prints the seed that
+# replays a failure.
+on:
+  schedule:
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reliability-${{ github.ref }}
+
+jobs:
+  chaos:
+    name: Kill the server while clients write (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [rtdb, docs, storage]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ARUMA_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Ten runs of ten kills each
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: go run "./tools/$SERVICE-chaos" -seed "$((GITHUB_RUN_NUMBER * 100))" -runs 10 -cycles 10
+
+  fuzz:
+    name: Fuzz every target (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Two minutes for each target
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: test/ci/fuzz.sh 120 "$SHARD"
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures-${{ strategy.job-index }}
+          path: "**/testdata/fuzz/**"
+
+  documented-release:
+    name: The release the README names exists
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Look for its tag
+        run: |
+          tag=$(grep -oE -- '--branch v[0-9]+\.[0-9]+\.[0-9]+' README.md | head -1 | cut -d' ' -f2)
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" || {
+            echo "README.md installs $tag, and the repository has no such tag: publish it" >&2; exit 1; }
