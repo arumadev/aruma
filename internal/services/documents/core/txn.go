@@ -328,7 +328,7 @@ func (r *transactions) begin(db DB, by Principal, mode txnMode, readTime time.Ti
 	}
 	k := dbKey{db.Project, db.ID}
 	if mode != txnPessimistic && !by.Admin && by.ID != "" {
-		// TODO(F5): by.ID is the token's unverified sub until F5 verifies it (api.principalOf).
+		// by.ID is the uid of a token the API verified (api.principalOf).
 		tx.user = userKey{k, by.ID}
 	}
 	r.mu.Lock()
