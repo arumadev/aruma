@@ -94,7 +94,7 @@ export function ProjectsScreen() {
         </EmptyState>
       ) : visible.length === 0 ? (
         <EmptyState icon="search" title={t('noMatchTitle')}>
-          {t('noMatchBody')}
+          {list.data?.nextPageToken ? t('noMatchMore') : t('noMatchBody')}
         </EmptyState>
       ) : (
         <ul className={styles.grid} aria-label={t('title')}>

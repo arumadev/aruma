@@ -34,6 +34,7 @@
 .title {
   color: var(--md-sys-color-on-surface);
   font: var(--md-sys-typescale-title-large);
+  overflow-wrap: anywhere;
 }
 
 .description {

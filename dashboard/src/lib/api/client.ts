@@ -5,6 +5,9 @@ export const API_BASE = '/console/v1';
 
 export const CSRF_HEADER = 'X-Aruma-CSRF';
 
+/** What the server answers a write whose CSRF token is not its session's (platform/authn). */
+const CSRF_REFUSED = 'Missing or invalid CSRF token.';
+
 export interface FieldViolation {
   field: string;
   description: string;
@@ -40,11 +43,29 @@ export class ApiError extends Error {
 const PUBLIC_PATHS = new Set(['/status', '/setup', '/auth:login', '/auth:signup']);
 
 let csrfToken: string | null = null;
+let csrfAccount: string | null = null;
 let onUnauthenticated: (() => void) | null = null;
 
 /** Keeps the session's CSRF token in memory only; it is recovered from GET /me after a reload. */
-export function setCsrfToken(token: string | null): void {
+export function setCsrfToken(token: string | null, accountId: string | null = null): void {
   csrfToken = token;
+  csrfAccount = accountId;
+}
+
+/**
+ * Takes the CSRF token of the session the browser has now: another tab may have signed in again
+ * since this one loaded, which leaves this tab with the old session's. False when nobody, or
+ * another account, is signed in there: this page is not theirs, so its writes must not go out.
+ */
+async function refreshCsrfToken(signal?: AbortSignal): Promise<boolean> {
+  const stale = csrfToken;
+  const account = csrfAccount;
+  const me = await fetch(apiUrl('/me'), { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store', signal });
+  if (!me.ok || !account) return false;
+  const body = (await me.json()) as { account: { id: string }; csrfToken?: string };
+  if (body.account.id !== account || !body.csrfToken || body.csrfToken === stale) return false;
+  csrfToken = body.csrfToken;
+  return true;
 }
 
 /** Registers what happens when a signed-in call finds the session gone. */
@@ -71,7 +92,18 @@ export function apiUrl(path: string, query?: Query): string {
 }
 
 /** Sends a request and returns the raw response, throwing ApiError for any failure. */
-export async function send(path: string, { method = 'GET', query, body, signal }: RequestOptions = {}): Promise<Response> {
+export async function send(path: string, options: RequestOptions = {}): Promise<Response> {
+  try {
+    return await sendOnce(path, options);
+  } catch (err) {
+    const refused = err instanceof ApiError && err.code === 403 && err.message === CSRF_REFUSED;
+    // The server refused it before it did anything, so sending it again is safe.
+    if (refused && (await refreshCsrfToken(options.signal).catch(() => false))) return sendOnce(path, options);
+    throw err;
+  }
+}
+
+async function sendOnce(path: string, { method = 'GET', query, body, signal }: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (method !== 'GET' && csrfToken) headers[CSRF_HEADER] = csrfToken;

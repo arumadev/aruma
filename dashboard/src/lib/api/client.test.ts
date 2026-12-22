@@ -38,6 +38,25 @@ describe('request', () => {
     expect(fetchMock.mock.calls[1]![1].body).toBe('{"projectId":"chat-app"}');
   });
 
+  // Another tab signed in again: the cookie is the new session's, the token in memory the old one's.
+  it('takes the new session\'s CSRF token and repeats a refused write, for the same account only', async () => {
+    const refused = { error: { code: 403, status: 'PERMISSION_DENIED', message: 'Missing or invalid CSRF token.' } };
+    const answer = (id: string) => (url: string, init: { headers: Record<string, string> }) =>
+      Promise.resolve(
+        url.endsWith('/me') ? json(200, { account: { id }, csrfToken: 'csrf-2' }) : init.headers[CSRF_HEADER] === 'csrf-2' ? json(200, { ok: true }) : json(403, refused),
+      );
+    setCsrfToken('csrf-1', 'acc-1');
+    fetchMock.mockImplementation(answer('acc-1'));
+    await expect(request('/projects', { method: 'POST', body: {} })).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    setCsrfToken('csrf-1', 'acc-1');
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(answer('acc-2'));
+    await expect(request('/projects', { method: 'POST', body: {} })).rejects.toMatchObject({ code: 403 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('maps google.rpc.Status with field violations to ApiError', async () => {
     fetchMock.mockResolvedValue(
       json(400, rpcError(400, 'INVALID_ARGUMENT', [{ '@type': 'type.googleapis.com/google.rpc.BadRequest', fieldViolations: [{ field: 'projectId', description: 'bad' }] }])),

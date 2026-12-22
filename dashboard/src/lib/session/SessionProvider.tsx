@@ -63,7 +63,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signedIn = useCallback(
     (session: Login | Me) => {
-      setCsrfToken(session.csrfToken ?? null);
+      setCsrfToken(session.csrfToken ?? null, session.account.id);
       setError(null);
       adopt(session.account);
     },

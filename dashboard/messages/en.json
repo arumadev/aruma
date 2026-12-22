@@ -151,6 +151,7 @@
     "emptyBody": "Create a project, then register your Android, iOS or web apps in it.",
     "noMatchTitle": "No matching projects",
     "noMatchBody": "Try another name, ID or number.",
+    "noMatchMore": "None of the loaded projects matches. Load more to search further.",
     "loadMore": "Load more",
     "deleted": "Deleted",
     "id": "ID",
