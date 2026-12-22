@@ -11,7 +11,7 @@ There are three ways to run it. Docker is the quickest; the other two need a Pos
 You need Docker with Compose and `openssl`. `compose.yaml` runs Aruma and PostgreSQL 18, with the Realtime Database, Storage and the Document Database turned on. The image is built on your machine the first time, which takes a few minutes.
 
 ```bash
-git clone --branch v0.5.0 https://github.com/arumadev/aruma.git
+git clone --branch v0.5.1 https://github.com/arumadev/aruma.git
 cd aruma
 printf 'ARUMA_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env
 docker compose up -d
@@ -36,7 +36,7 @@ export ARUMA_MASTER_KEY="$(openssl rand -base64 32)"   # keep it: every other ke
 
 ### From source
 
-You need Go 1.27.4 (an older `go` downloads it by itself unless `GOTOOLCHAIN=local` is set), PostgreSQL 18, Node 24 (to build the dashboard and for your web app), and `openssl`. A local PostgreSQL from [DBngin](https://dbngin.com) or [Postgres.app](https://postgresapp.com) works.
+You need Go 1.27.5 (an older `go` downloads it by itself unless `GOTOOLCHAIN=local` is set), PostgreSQL 18, Node 24 (to build the dashboard and for your web app), and `openssl`. A local PostgreSQL from [DBngin](https://dbngin.com) or [Postgres.app](https://postgresapp.com) works.
 
 ```bash
 git clone https://github.com/arumadev/aruma.git
