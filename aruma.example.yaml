@@ -125,8 +125,8 @@ storage:                           # Cloud Storage for Firebase; see docs/refere
 documents:                         # Document Database; see docs/reference/configuration.md
   enabled: false                   # Firestore-compatible: gRPC (h2c or TLS) and REST on this port
   # dev_open_rules: true           # let clients on this machine read and write every database
-                                   # without admin credentials until security rules arrive;
-                                   # accepted only when public_url and listen are loopback
+                                   # past the security rules; accepted only when public_url and
+                                   # listen are loopback
   # dev_owner_token: true          # accept the emulators' "Bearer owner" from this machine as an
                                    # admin of every project; accepted only when public_url and
                                    # listen are loopback. Off, owner is always refused

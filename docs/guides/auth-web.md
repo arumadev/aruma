@@ -86,7 +86,7 @@ npx aruma-web flutter-web --url https://aruma.example.com
 
 1. **Create a web app** in the project from the dashboard, and copy the config file (`firebaseConfig`).
 2. **Enable the sign-in methods** you want on the "Authentication > Sign-in methods" screen. Email and password is on by default. Anonymous sign-in is off, as in Firebase.
-3. **Add your app's domain** to "Authorised domains" if you use email links or Google and Apple sign-in. `localhost` is authorised by default.
+3. **Add your app's domain** to "Authorized domains" if you use email links or Google and Apple sign-in. `localhost` is authorised by default.
 4. **Add the line:**
 
 ```js

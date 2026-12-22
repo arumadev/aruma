@@ -45,12 +45,16 @@ The server URL is the server's `public_url`: an origin without a path, `https` (
 only on loopback), never a Google address. The client sends its token to that origin only: a
 request to any other origin, port or scheme fails before it is sent, a resumable session whose
 URL is elsewhere included, and uploads follow no redirect (`maxRedirects: 0`, resumable chunks
-included). One limit remains: the JSON requests (metadata, list, copy, delete, downloads) are
+included).
+
+**One limit remains:** the JSON requests (metadata, list, copy, delete, downloads) are
 sent by `teeny-request` 11.1.1 through `node-fetch` 3.3.2 with its default `redirect: 'follow'`,
 which gives no way to turn redirects off. node-fetch keeps the `Authorization` header across a
 redirect whenever the new URL has the same protocol and the same host or any subdomain of it, on
 any port (`node-fetch/src/index.js:209`, `isDomainOrSubdomain` in `src/utils/is.js`), for up to
-20 hops. So a redirect answered on the Aruma origin, by Aruma or by a proxy in front of it, to
+20 hops.
+
+So a redirect answered on the Aruma origin, by Aruma or by a proxy in front of it, to
 another port of the same host or to any subdomain of it (`https://aruma.example.com` →
 `https://evil.aruma.example.com`) carries the token there; to any other host it is dropped.
 Aruma answers no redirect on these paths, and its tests hold it to that
@@ -74,7 +78,7 @@ Aruma, which gives a file without a download token its first one, and returns
 `<server>/v0/b/<bucket>/o/<encodeURIComponent(name)>?alt=media&token=<token>`, the form every
 platform's SDK resolves.
 
-**Signed URLs are not supported** in Aruma v0.3: `getSignedUrl()` and the signed post policies
+**Signed URLs are not supported:** `getSignedUrl()` and the signed post policies
 throw. Use `getDownloadURL()` for a link.
 
 ## Tests

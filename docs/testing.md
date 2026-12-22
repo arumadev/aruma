@@ -11,7 +11,7 @@ This page explains what runs, where it runs, and how to run the main suites your
 3. **Firebase's own test suites,** written for the Firebase emulators, run against Aruma. Every failure is classified.
 4. **Recorded behaviour.** Answers recorded from real Firebase are replayed against Aruma.
 5. **Concurrency, durability and load.** Linearizability for the Document Database. Kill-and-restart durability for the Realtime Database, the Document Database and Storage. Load tools and a soak.
-6. **Operations.** Backup and restore while clients write, the upgrade from the previous release, and a second process beside a running one, with the `aruma` binary as an operator runs it.
+6. **Operations.** Backup and restore while clients write, the upgrades from v0.5.0 and v0.4.0, and a second process beside a running one, with the `aruma` binary as an operator runs it.
 7. **A network guard** that proves no request goes to Google.
 
 ## CI jobs
@@ -37,15 +37,16 @@ Every pull request and every push to `main` runs the jobs in `.github/workflows/
 | `browser-matrix` | Aruma's download replies in Chromium, Firefox and WebKit, from pages on other origins and on the dashboard's own. |
 | `docker` | The Docker image and `compose.yaml`: build, migrate, healthy, the setup code, a backup with the image's `pg_dump`, and a restart. |
 | `dashboard` | Lint, unit tests (including colour contrast), the static build, and end-to-end, visual and accessibility tests in Arabic (right to left) and English. |
-| `ops` | Backup and restore while clients write, the upgrade from the previous release, and a second process beside a running one (`test/ops/run.sh`). |
+| `ops` | Backup and restore while clients write, the upgrades from v0.5.0 and from v0.4.0, and a second process beside a running one (`test/ops/run.sh`). |
 
-Four more workflows run outside the main pipeline:
+Five more workflows run outside the main pipeline:
 
 | Workflow | What it checks | When |
 |---|---|---|
 | `devices.yml` | Android emulator end-to-end suites for Auth, Realtime Database and the Document Database, with the official Firebase Android SDKs. | Every Monday, and by hand. An emulator run costs about as many minutes as the whole main pipeline. |
 | `ios-storage.yml` | The Storage iOS suite (Swift and Flutter) in a simulator. | On changes to the paths it lists, and by hand. |
 | `supply-chain.yml` | Known vulnerabilities: `govulncheck` on `aruma`, `arumactl` and the Go SDKs (`test/ci/vulncheck.sh`), and `npm audit` on the dashboard and the npm packages (`test/ci/npm-audit.sh`): any advisory in what ships fails, and in build tools from high severity up. | On pull requests, pushes to `main`, and every Monday. |
+| `reliability.yml` | The three kill-and-restart tools (`tools/rtdb-chaos`, `docs-chaos`, `storage-chaos`), ten runs of ten kills each, and every fuzz target with new input for two minutes. It also checks that the release this repository's README installs exists. | Every night, and by hand. |
 | `ios-firestore.yml` | The Document Database iOS suite (`test/e2e/ios-firestore`) in a simulator. | On pull requests that change the paths it lists, and by hand. |
 
 iOS suites run on Codemagic (`codemagic.yaml`), on macOS machines: an iOS smoke test every night, the Auth end-to-end suite twice a week, and the Realtime Database, Document Database and Storage suites by hand.
@@ -106,7 +107,8 @@ Rules for reading the recordings:
 - **Linearizability (Document Database).** `test/linearizability/documents` runs concurrent clients against a live server and checks the recorded history with [Porcupine](https://github.com/anishathalye/porcupine). It also checks that commit order is strict and that commit times rise with it. A short run is part of `make test`. `make linearizability` runs it longer (60 seconds by default, set `LIN_DURATION`).
 - **Contention.** `test/contention/documents` tests phantom reads under concurrent transactions.
 - **Kill-and-restart durability (Realtime Database).** `tools/rtdb-chaos` kills the server with SIGKILL while clients write, restarts it, and checks that no acknowledged write is missing and none ran twice. The results are in [benchmarks](benchmarks.md#durability).
-- **Backup, restore and upgrade.** `test/ops` runs the `aruma` binary as an operator does. It fills two projects through the public APIs (users with passwords, anonymous, custom claims and disabled; Realtime Database data and rules; documents, indexes and rules; objects small and large, and an upload left half done; API keys, service accounts and a CLI token), backs them up while clients write, restores into a new database and directory, and compares everything the APIs serve, byte for byte. It also restores under another master key, over a running server and without the Storage archive, upgrades from the previous release (`aruma migrate up`, then `aruma serve`), and starts a second process beside a running one. `test/ops/run.sh` builds the previous release from its tag and runs it all.
+- **Backup, restore and upgrade.** `test/ops` runs the `aruma` binary as an operator does. It fills two projects through the public APIs (users with passwords, anonymous, custom claims and disabled; Realtime Database data and rules; documents, indexes and rules; objects small and large, and an upload left half done; API keys, service accounts and a CLI token), backs them up while clients write, restores into a new database and directory, and compares everything the APIs serve, byte for byte.
+  It also restores under another master key, over a running server and without the Storage archive, upgrades from an older release (`aruma migrate up`, then `aruma serve`), and starts a second process beside a running one. `test/ops/run.sh` builds the older release from its tag, v0.5.0 unless `ARUMA_OLD_TAG` names another, and runs it all.
 - **Kill-and-restart durability (Document Database).** `tools/docs-chaos` does the same with commits, batched writes, BatchWrite and read-write transactions (pessimistic for admin clients, optimistic for end users), over gRPC and REST, while Listen streams resume across the restarts with their tokens. It checks that no acknowledged write is missing and no refused one is there, that a commit's documents and the counters it increments change together (so every increment ran exactly once), that transactional counters hold 1..n with no gap or repeat, that seqs are contiguous and commit times rise strictly with them and in real time across restarts, and that a resumed Listen stream gets exactly what it missed. The results are in [benchmarks](benchmarks.md#document-database).
 - **Kill-and-restart durability (Storage).** `tools/storage-chaos` kills the server while clients make simple, multipart and resumable uploads of up to 12 MB, deletes and metadata updates. Every object's bytes name their version and size, so a download that is cut short or of the wrong version is caught. It checks every acknowledged change, the resumable upload offsets the server reports after a restart, that every object row has its whole file while the server is down, and that the orphan files a kill leaves are deleted by the sweep at the next boot and replaced files by the GC. The results are in [benchmarks](benchmarks.md#storage).
 - **Load for the Document Database and Storage.** `tools/dsbench` measures both through their public APIs. The numbers are in [benchmarks](benchmarks.md).

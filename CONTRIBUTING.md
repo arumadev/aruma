@@ -17,7 +17,7 @@ make dashboard   # build the console once
 make dev         # run the server against a local database
 ```
 
-See the [README](README.md#quick-start) for the details.
+See [Getting started](docs/getting-started.md#from-source) for the details.
 
 ## Before you open a pull request
 

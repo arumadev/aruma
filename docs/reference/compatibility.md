@@ -31,7 +31,7 @@ Versions covered: Auth 0.1, Realtime Database 0.2, Cloud Storage and Security Ru
 | Custom tokens (`signInWithCustomToken`) | Supported | Tokens from the official `createCustomToken` work. |
 | Token refresh, forced refresh, `onAuthStateChanged` | Supported | |
 | Token revocation, user disabled or deleted | Supported | The client is signed out (`auth/user-token-expired`). |
-| Email verification, `verifyBeforeUpdateEmail` | Supported | Mails go to the built-in development mailbox. |
+| Email verification, `verifyBeforeUpdateEmail` | Supported | Emails go through the project's SMTP server, or to the console's development mailbox on a local server. |
 | Password reset | Supported | |
 | `fetchSignInMethodsForEmail`, email enumeration protection | Supported | Protection is on by default, as in new Firebase projects. |
 | Password policy | Supported | `passwordPolicy` is served; the official suites do not test it. |
@@ -194,7 +194,7 @@ One rules engine serves Firestore and Cloud Storage. Realtime Database rules (JS
 | Publish with `firebase deploy --only firestore:rules` / `storage`, the firebaserules API, or the dashboard | Supported | |
 | Test a ruleset (`:test`) | Partial | Compile errors are reported as Firebase reports them. A ruleset with `testCases` is refused (400); `testSuite` is not run. |
 | Argument-count warnings on some functions | Partial | Production warns for every function with a known type; Aruma warns for a few. Warnings never change the decision. |
-| Rulesets over Aruma's size limits | Not supported | Regex programs are capped at 4 MiB in total, and the whole ruleset at one quarter of 32 MiB of compiled size. Both are far above any real ruleset. |
+| Rulesets over Aruma's size limits | Not supported | Regex programs are capped at 4 MiB in total, and one ruleset's compiled size at 32 MiB (a quarter of `rules.limits.compiled_rulesets_bytes`, 128 MiB by default). Both are far above any real ruleset. |
 
 Known differences from production:
 
@@ -235,7 +235,7 @@ Firestore support is released in v0.4.0. It ships in the Aruma server as the Doc
 | Security rules | Supported | See [Security Rules](#security-rules). |
 | Admin API for firebase-tools and the Admin SDKs | Supported | Databases, indexes, fields (`ttlConfig`, `vectorConfig`), operations. |
 | Dashboard: data browser, rules editor with Playground, indexes, TTL, usage | Supported | Arabic and English. |
-| Databases other than `(default)` | Not supported | Planned for v0.4.x. |
+| Databases other than `(default)` | Not supported | Any other name answers `NOT_FOUND`. |
 | Import and export through GCS, managed backups | Not supported | Use Postgres backups. |
 | `findNearest` and vector search | Not supported | Vector values and indexes are stored. |
 | Query Explain (`explain_options`) | Not supported | Answers `UNIMPLEMENTED`. |

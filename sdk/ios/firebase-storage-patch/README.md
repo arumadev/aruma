@@ -80,8 +80,9 @@ requirement changes anywhere. [`MIRROR-NOTICE.md`](MIRROR-NOTICE.md) goes into e
 
 ## Using it
 
-Point SwiftPM at the mirror; `Package.swift`, the Xcode project and FlutterFire keep the official
-URL and version:
+The mirror `github.com/arumadev/firebase-ios-sdk` named below is not published yet: build it with
+`make-mirror.sh`, host it yourself and use your own URL. Point SwiftPM at the mirror;
+`Package.swift`, the Xcode project and FlutterFire keep the official URL and version:
 
 ```sh
 # A Swift package

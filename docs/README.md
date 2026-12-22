@@ -1,6 +1,23 @@
 # Aruma documentation
 
-Start with [Getting started](getting-started.md). All pages are in English.
+New here? [Getting started](getting-started.md) takes you from nothing to a user signed in from a web app. All pages are in English.
+
+## What do you want to do?
+
+| I want to | Read |
+|---|---|
+| Try Aruma on my machine | [Getting started](getting-started.md) |
+| Know whether it fits my project | [Is Aruma the right choice today?](guides/production.md#is-aruma-the-right-choice-today), [compatibility](reference/compatibility.md), [known differences](reference/known-differences.md) |
+| Connect a web app | [Auth on the web](guides/auth-web.md), then the guide of each service below |
+| Connect an Android, iOS or Flutter app | [Pointing mobile apps at Aruma](guides/mobile-apps.md) |
+| Verify users on my own server | [Verifying users on your server](guides/auth-admin.md) |
+| Write and publish security rules | [Security rules](guides/security-rules.md) |
+| Move Firestore from a Firebase project | [Moving your app's Firestore to Aruma](guides/firestore-migration.md) |
+| Run a server people depend on | [Before you rely on a server](guides/production.md), then [Operations](guides/operations.md) |
+| Back up, restore, upgrade or roll back | [Backup and restore](guides/operations.md#backup-and-restore), [Upgrade and roll back](guides/operations.md#upgrade-and-roll-back) |
+| Find out why a server misbehaves | [Monitoring](guides/operations.md#monitoring), and the troubleshooting table at the end of each service's guide |
+| Look up a setting | [Configuration](reference/configuration.md) |
+| Report a vulnerability | [SECURITY.md](../SECURITY.md) |
 
 ## Start
 
@@ -20,7 +37,8 @@ Start with [Getting started](getting-started.md). All pages are in English.
 - [Using Firestore with Aruma](guides/firestore.md): a new app on the Document Database, its indexes, listeners and limits.
 - [Pointing mobile apps at Aruma](guides/mobile-apps.md): the Android, iOS and Flutter redirect packages, config files and TLS.
 - [Moving your app's Firestore to Aruma](guides/firestore-migration.md): SDK settings, indexes, rules, TTL and data for the Document Database.
-- [Operations](guides/operations.md): domains, certificates, proxies, timeouts and capacity.
+- [Before you rely on a server](guides/production.md): the checklist for a server people depend on, and what Aruma is not suited for yet.
+- [Operations](guides/operations.md): Docker and the binaries, the reverse proxy, backups, upgrades, monitoring, and the Realtime Database's hosts and capacity.
 
 ## Reference
 

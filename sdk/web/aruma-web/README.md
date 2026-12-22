@@ -41,7 +41,7 @@ host (ADR-014), so a redirect is only a host rewrite:
   body and signal. Every other request (Firestore, Installations, your own API…) passes through
   untouched, except Storage's and Firestore's (below). **Callable Functions still go to Google and
   carry the user's Aruma ID token** (`Authorization: Bearer <token>`): Aruma does not serve them, so
-  an app on Aruma Auth should not use them (SR3-10, the Functions part, still open). Firestore is
+  an app on Aruma Auth should not use them. Firestore is
   served by Aruma now: see Cloud Firestore below. While Auth is installed, `install()` refuses
   Firestore's connections to `firestore.googleapis.com` and never sends them, so Firestore cannot
   reach Google with the token by mistake: in a browser, `fetch` and `XMLHttpRequest` get a `403`;
@@ -324,8 +324,8 @@ installStorage({ url: 'https://aruma.example.com' });      // first: XHR and fet
 const storage = useArumaStorage(getStorage(app));          // before its first operation: its links are on Aruma
 ```
 
-- `installStorage` alone redirects the requests, but the links stay on Google's host (S0-B: 10 of
-  11, the `<img>` fails). `useArumaStorage` sets the instance's internal `host` (not in the public
+- `installStorage` alone redirects the requests, but the links stay on Google's host (10 of
+  the 11 operations pass; the `<img>` fails). `useArumaStorage` sets the instance's internal `host` (not in the public
   types), once per `getStorage(app, bucket)` instance.
 - `toArumaUrl(link)` turns a link on Google's host (with `:443`, as iOS writes it, or without) into
   the unified one, for links stored before.
@@ -335,7 +335,8 @@ const storage = useArumaStorage(getStorage(app));          // before its first o
 ### Also needed
 
 - **CORS on the bucket** for `getBytes`, `getBlob` and `fetch` of a link from another origin, as in
-  Firebase (`gsutil cors set` with Firebase's documented `cors.json`). Uploads, metadata, list and
+  Firebase. Set it in the dashboard (Cloud Storage > CORS), in the format of Firebase's documented
+  `cors.json`. Uploads, metadata, list and
   `<img>` work without it.
 
 ## Cloud Firestore
@@ -391,7 +392,7 @@ Node (below).
 
 - **Callable Functions** are not served by Aruma: `httpsCallable` goes to
   `https://<region>-<project>.cloudfunctions.net/<name>` with the Aruma ID token, as the SDK
-  builds it. Do not use them with Aruma Auth. (The Functions part of SR3-10 stays open.)
+  builds it. Do not use them with Aruma Auth.
 - Firestore from a page that loads the SDK from a CDN cannot be rewritten: the build refuses it, and
   `install()` refuses its requests. Import `firebase/firestore` from npm.
 - The Node build uses gRPC (`@grpc/grpc-js`) instead of WebChannel; the rewrite sets its host and
@@ -400,4 +401,4 @@ Node (below).
   (browser fetch and XHR; in Node, every connection path above, and the Node SDK itself, which
   attempts no connection and fails as `unavailable`),
   and a `vite build` of the full and lite SDK that leaves no `firestore.googleapis.com` in any
-  emitted file. The end-to-end run against a live Aruma (WebChannel) is F6's browser suite.
+  emitted file. The end-to-end run against a live Aruma (WebChannel) is `test/e2e/web-documents`.

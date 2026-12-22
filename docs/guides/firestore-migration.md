@@ -22,7 +22,7 @@ In Aruma the service is called the **Document Database**, described as "Firestor
 
 ## 1. Pointing the SDKs at Aruma
 
-Each SDK builds its address from `host` and `ssl` in its settings (by default it contains `firestore.googleapis.com`). So pointing at Aruma means swapping the host **in production mode**, not with the emulator functions. Production needs a **TLS certificate from a public authority** on a proxy in front of Aruma (Caddy, for example) that talks to Aruma over h2c. iOS trusts only public authorities, so a self-signed or private-CA certificate means it cannot connect (ADR-027). The proxy snippet is in [operations.md](operations.md#realtime-database).
+Each SDK builds its address from `host` and `ssl` in its settings (by default it contains `firestore.googleapis.com`). So pointing at Aruma means swapping the host **in production mode**, not with the emulator functions. Production needs a **TLS certificate from a public authority** on a proxy in front of Aruma (Caddy, for example) that talks to Aruma over h2c. iOS trusts only public authorities, so a self-signed or private-CA certificate means it cannot connect (ADR-027). The Caddy and nginx files are in [operations](operations.md#the-reverse-proxy).
 
 **Web** (the `@aruma/web` package. Its details are in [auth-web.md](auth-web.md) and in the Cloud Firestore section of `sdk/web/aruma-web/README.md`): no change in the app code.
 
@@ -98,11 +98,17 @@ The `(default)` database exists for every project, so you do not create it. Crea
 
 ## 3. Rules
 
-Copy `firestore.rules` from your project (or download it with `firebase init firestore` on the live project) and publish it: `firebase deploy --only firestore:rules --project <aruma-project>`, or use the "Rules" screen in the dashboard (it has a check before saving and a playground). A new database is **locked** until you publish your rules. The Admin SDKs and the CLI token bypass the rules. Deploying the rules read back from the server again does not create a new ruleset (a test proves it). For the language, its limits and what differs, see [compatibility](../reference/compatibility.md). **Not verified:** your own rules. Try them in the playground before you switch.
+Copy `firestore.rules` from your project (or download it with `firebase init firestore` on the live project) and publish it: `firebase deploy --only firestore:rules --project <aruma-project>`, or use the "Rules" screen in the dashboard (it has a check before saving and a playground).
+
+A new database is **locked** until you publish your rules. The Admin SDKs and the CLI token bypass the rules. Deploying the rules read back from the server again does not create a new ruleset (a test proves it). For the language, its limits and what differs, see [compatibility](../reference/compatibility.md). **Not verified:** your own rules. Try them in the playground before you switch.
 
 ## 4. TTL
 
-The definition stays in `fieldOverrides` (`"ttl": true` on one Timestamp field per collection, as in Firebase). It arrives when you deploy the same indexes file, or from the TTL screen in the dashboard. A sweeper then deletes the documents whose time has passed. Each delete is an ordinary Commit, so listeners see it. The sweep runs **every hour** by default (`documents.limits.ttl_sweep_interval`), so a delete can come up to an hour after the time. (Production says "typically within 24 hours".) It does not delete a document whose field is not a Timestamp, and it does not delete subcollections. A test proves that an expired document was deleted, and that a later one and one with a text field stayed. (The sweeper is set to one second in the test.)
+The definition stays in `fieldOverrides` (`"ttl": true` on one Timestamp field per collection, as in Firebase). It arrives when you deploy the same indexes file, or from the TTL screen in the dashboard.
+
+A sweeper then deletes the documents whose time has passed. Each delete is an ordinary Commit, so listeners see it. The sweep runs **every hour** by default (`documents.limits.ttl_sweep_interval`), so a delete can come up to an hour after the time. (Production says "typically within 24 hours".) It does not delete a document whose field is not a Timestamp, and it does not delete subcollections.
+
+A test proves that an expired document was deleted, and that a later one and one with a text field stayed. (The sweeper is set to one second in the test.)
 
 ## 5. Data
 
@@ -120,7 +126,7 @@ Check the copy by counting documents (`count()`) on both sides, and by sampling 
 
 ## 6. The dashboard
 
-In the dashboard, go to the project > **Document Database** (`/project/documents`). It has the data browser (collections, documents and fields with their types; add, edit and delete; recursive delete), then Rules, Indexes (composite and exemptions), TTL, and Usage. Writes from the dashboard are admin writes that bypass the rules, as in the Firebase console. **Not verified by this guide:** that the screens match the Firebase console. The dashboard's own tests are still to come.
+In the dashboard, go to the project > **Document Database** (`/project/documents`). It has the data browser (collections, documents and fields with their types; add, edit and delete; recursive delete), then Rules, Indexes (composite and exemptions), TTL, and Usage. Writes from the dashboard are admin writes that bypass the rules, as in the Firebase console. **Not verified by this guide:** that the screens match the Firebase console.
 
 ## Migration checklist
 

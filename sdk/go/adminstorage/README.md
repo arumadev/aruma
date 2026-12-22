@@ -58,7 +58,7 @@ which gives an object without a download token its first one, and returns
 `encodeURIComponent` does: the form every platform's SDK resolves. A missing object is
 `storage.ErrObjectNotExist`, one without a token `ErrNoDownloadToken`.
 
-**Signed URLs are not supported** in Aruma v0.3: `Client.SignedURL` returns
+**Signed URLs are not supported:** `Client.SignedURL` returns
 `ErrSignedURLsUnsupported`. Do not call `BucketHandle.SignedURL` or `GenerateSignedPostPolicyV4`
 on the handles either: Aruma does not verify their signatures, and without `GoogleAccessID` the
 official client asks the GCE metadata server for the signer. Use `DownloadURL` for a link.
