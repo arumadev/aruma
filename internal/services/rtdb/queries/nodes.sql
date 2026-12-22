@@ -86,3 +86,20 @@ SELECT count(*) FROM (
 SELECT count(*) FROM (
     SELECT 1 FROM rtdb.nodes WHERE database_id = @database_id LIMIT @row_cap::bigint
 ) AS everything;
+
+-- name: DeleteRows :exec
+-- The rows at paths themselves.
+-- scope: global — database_id comes from EnsureDatabase, which filters on project_number.
+DELETE FROM rtdb.nodes WHERE database_id = @database_id AND path = ANY (@paths::text[]);
+
+-- name: DeleteBelow :exec
+-- The rows below paths, each a range as in ReadSubtree. OFFSET 0 keeps the planner from joining
+-- the ranges with every row of the database, which it did until the table was analyzed.
+-- scope: global — database_id comes from EnsureDatabase, which filters on project_number.
+DELETE FROM rtdb.nodes AS gone WHERE gone.database_id = @database_id AND gone.path = ANY (ARRAY(
+    SELECT below.path FROM unnest(@paths::text[]) AS top (path), LATERAL (
+        SELECT n.path FROM rtdb.nodes AS n
+        WHERE n.database_id = @database_id AND n.path >= top.path || '/' AND n.path < top.path || '0'
+        OFFSET 0
+    ) AS below
+));

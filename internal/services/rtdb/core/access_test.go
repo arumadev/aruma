@@ -118,6 +118,45 @@ func TestRulesGovernClients(t *testing.T) {
 	allowed("onDisconnect cancel", anon.OnDisconnectCancel("/users/u2"))
 }
 
+// A write that takes away the data a listen's .read rests on cancels the listen, before the
+// write itself is pushed, as on the emulator 4.11.2.
+func TestDataChangesCancelListens(t *testing.T) {
+	s, _ := rulesService(t, `{"rules": {
+		"members": {".read": true},
+		"rooms": {"$r": {".read": "root.child('members').child($r).child(auth.uid).exists()"}},
+		"doc": {".read": "data.child('public').val() == true"}
+	}}`)
+	adm := open(t, s, "chat-app-default-rtdb", admin)
+	set(adm, "/", `{"members":{"r1":{"u1":true,"u2":true}},"rooms":{"r1":{"m1":1}},"doc":{"public":true,"v":1}}`, nil)
+	u1, rec1 := listenWith(t, s, "chat-app-default-rtdb", userAuth("u1", nil))
+	u2, rec2 := listenWith(t, s, "chat-app-default-rtdb", userAuth("u2", nil))
+	for _, p := range []string{"/rooms/r1", "/rooms/r1/m1", "/doc"} {
+		if _, err := listenSync(t, u1, rec1, p, "", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listenSync(t, u2, rec2, "/rooms/r1", "", 0, "")
+	rec1.take()
+	rec2.take()
+
+	set(adm, "/members/r1/u3", `true`, nil)
+	want(t, "a member added", rec1.take())
+	if err := update(adm, "/", `{"members/r1/u1":null,"rooms/r1/m2":"secret"}`); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "the member removed", rec1.take(), "c rooms/r1", "c rooms/r1/m1")
+	want(t, "the other member", rec2.take(), `d rooms/r1/m2 "secret"`)
+	set(adm, "/doc", `{"public":false,"v":"secret"}`, nil)
+	want(t, "a document made private", rec1.take(), "c doc")
+	set(adm, "/members", `null`, nil)
+	want(t, "a deletion above", rec2.take(), "c rooms/r1")
+	set(adm, "/rooms/r1/m3", `1`, nil)
+	want(t, "after", append(rec1.take(), rec2.take()...))
+	if n := len(u1.db.listeners.reads.children) + len(u1.db.listeners.bySession); n != 0 {
+		t.Errorf("%d entries left behind", n)
+	}
+}
+
 // A conditional write is a read as well as a write. A client that may not read the path gets
 // permission_denied whatever hash it sends, and so learns nothing of the data's hash; one
 // that may read gets datastale for a wrong hash, then the write rules decide. Before, the
@@ -293,5 +332,38 @@ func TestOnDisconnectCheckedWhenItRuns(t *testing.T) {
 	b.Close()
 	if got, _ := get(adm, "/users"); got != `null` {
 		t.Errorf("after signing out: %s", got)
+	}
+}
+
+// Setting a node's priority needs a .write that grants the node, also in an update that writes
+// something below it that the client may write (emulator 4.11.2).
+func TestPriorityInAnUpdateNeedsItsOwnWrite(t *testing.T) {
+	s, _ := rulesService(t, `{"rules": {
+		"room": {".read": true, "$msg": {".write": true}},
+		"own": {".write": "newData.child('n').val() == 2", "n": {".validate": "newData.isNumber()"}}
+	}}`)
+	adm := open(t, s, "chat-app-default-rtdb", admin)
+	set(adm, "/", `{"room":{"m1":1},"own":{"n":1}}`, nil)
+	c := open(t, s, "chat-app-default-rtdb", Auth{})
+	for _, data := range []string{
+		`{"room/.priority":5}`,
+		`{"room/.priority":5,"room/m1":2}`,
+		`{"room/.priority":null,"room/m1":2,"room/m2/x":3}`,
+		`{"own/.priority":5,"own/n":3}`,
+	} {
+		if err := update(c, "/", data); !errors.Is(err, ErrPermissionDenied) {
+			t.Errorf("%s: %v, want permission_denied", data, err)
+		}
+	}
+	for _, data := range []string{
+		`{"room/m1/.priority":5,"room/m2":2}`,
+		`{"own/.priority":5,"own/n":2}`, // the .write sees what the other child writes
+	} {
+		if err := update(c, "/", data); err != nil {
+			t.Errorf("%s: %v", data, err)
+		}
+	}
+	if got, _ := get(adm, "/"); got != `{"own":{".priority":5,"n":2},"room":{"m1":{".value":1,".priority":5},"m2":2}}` {
+		t.Errorf("data after: %s", got)
 	}
 }

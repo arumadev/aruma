@@ -106,7 +106,6 @@ func TestRTDBOutputSafety(t *testing.T) {
 		{"/x.json?ns=" + ns + "&format=" + markup, ""},
 		{"/x.json?ns=" + ns + "&timeout=" + markup, ""},
 		{"/" + markup + ".json?ns=" + ns, ""},
-		{"/x.json?ns=" + ns + "&x-http-method-override=" + markup, ""},
 		{"/.lp?ns=" + markup + "&start=t", dbHost},
 		{"/.lp?ns=" + ns + "&id=1&pw=" + markup + "&seg0=" + markup, ""},
 		{"/.ws?ns=" + markup, dbHost},
@@ -135,13 +134,10 @@ func TestRTDBETagsCompareExactly(t *testing.T) {
 	if got := restAs(t, e, "GET", q, "", "", map[string]string{"If-None-Match": etag}); got.status != 304 {
 		t.Fatalf("the ETag itself: %d", got.status)
 	}
-	near := []string{`"` + etag + `"`, "W/" + etag, strings.ToLower(etag), etag[:len(etag)-1], etag + "=", "*", "null_etag", ""}
+	near := []string{`"` + etag + `"`, "W/" + etag, strings.ToLower(etag), etag[:len(etag)-1], etag + "=", "null_etag", ""}
 	for _, v := range near {
 		if got := restAs(t, e, "GET", q, "", "", map[string]string{"If-None-Match": v}); got.status != 200 {
 			t.Errorf("If-None-Match %q: %d", v, got.status)
-		}
-		if v == "*" {
-			continue // if-match: * is unconditional, as in Firebase
 		}
 		if got := restAs(t, e, "PUT", q, `{"a":2}`, "", map[string]string{"If-Match": v}); got.status != 412 {
 			t.Errorf("If-Match %q: %d %s", v, got.status, got.body)

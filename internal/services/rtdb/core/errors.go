@@ -43,6 +43,8 @@ var (
 		"Invalid data; couldn't parse JSON object, array, or value.", http.StatusBadRequest}
 	ErrInvalidPriority = &Error{statusInvalidParameters,
 		"Invalid data; a priority must be a number, a string or null.", http.StatusBadRequest}
+	// ErrNoNode is a write that sets the priority of a node that does not exist before it.
+	ErrNoNode             = &Error{statusInvalidParameters, "could not set priority on non-existent node", http.StatusBadRequest}
 	ErrInvalidServerValue = &Error{statusInvalidParameters,
 		"Invalid data; unknown server value.", http.StatusBadRequest}
 	ErrOverlappingPaths = &Error{statusInvalidParameters,

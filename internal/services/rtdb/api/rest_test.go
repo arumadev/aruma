@@ -96,6 +96,7 @@ func TestReadREST(t *testing.T) {
 	}{
 		{"POST", "/a.json", map[string]string{"X-HTTP-Method-Override": "patch"}, "", func(r *restRequest) bool { return r.method == "PATCH" }},
 		{"POST", "/a.json?x-http-method-override=DELETE", nil, "", func(r *restRequest) bool { return r.method == "DELETE" }},
+		{"GET", "/a.json?x-http-method-override=DELETE", nil, "", func(r *restRequest) bool { return r.method == "GET" }},
 		{"POST", "/a.json", map[string]string{"X-HTTP-Method-Override": "BREW"}, "Unsupported request type", nil},
 		{"HEAD", "/a.json", nil, "Unsupported request type", nil},
 		{"GET", "/a.json?format=xml", nil, "Export format must be export if present", nil},
@@ -215,5 +216,50 @@ func TestReadRowsLimit(t *testing.T) {
 	if rec := do("/big.json?ns=chat-app-default-rtdb"); rec.Code != http.StatusBadRequest ||
 		rec.Body.String() != "{\n  \"error\" : \"Data requested exceeds the maximum size that can be accessed with a single request.\"\n}\n" {
 		t.Errorf("REST: %d %q", rec.Code, rec.Body)
+	}
+}
+
+// The conditions of REST writes, as the emulator 4.11.2 answers them.
+func TestRESTConditions(t *testing.T) {
+	a, _, _ := newTestAPI(t, Options{}, core.Options{})
+	do := func(method, path, body string, header ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path+"?ns=chat-app-default-rtdb", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+sat)
+		for i := 0; i < len(header); i += 2 {
+			req.Header.Set(header[i], header[i+1])
+		}
+		a.ServeHTTP(rec, req)
+		return rec
+	}
+	one := etagOf(core.Int(1))
+	do("PUT", "/p.json", `{".value":1,".priority":5}`)
+	for _, c := range []struct {
+		method, path, body string
+		header             []string
+		code               int
+		answer, etag       string
+	}{
+		{"PUT", "/n.json", "1", []string{"If-Match", "*"}, 412, "null", nullETag},
+		{"DELETE", "/n.json", "", []string{"If-Match", "*"}, 412, "null", nullETag},
+		{"PUT", "/n.json", "1", []string{"If-None-Match", "*"}, 200, "1", one},
+		{"PUT", "/n.json", "2", []string{"If-None-Match", "*"}, 412, "1", ""},
+		{"GET", "/n.json", "", []string{"If-None-Match", "*"}, 304, "", ""},
+		{"GET", "/none.json", "", []string{"If-None-Match", "*"}, 200, "null", nullETag},
+		{"PUT", "/n.json", "2", []string{"If-None-Match", one}, 412, "1", ""},
+		{"PUT", "/n.json", "1", []string{"If-Match", "*"}, 200, "1", ""},
+		{"PUT", "/n.json", "3", []string{"If-Match", one, "If-None-Match", "x"}, 400, "", ""},
+		// Of a priority, the ETag and the value are the priority's own.
+		{"PUT", "/p/.priority.json", "6", []string{"If-Match", "bad"}, 412, "5.0", etagOf(core.Number(5))},
+		{"PUT", "/p/.priority.json", "6", []string{"If-None-Match", etagOf(core.Number(5))}, 412, "5.0", ""},
+		{"PUT", "/p/.priority.json", "6", []string{"If-Match", etagOf(core.Number(5))}, 200, "6", ""},
+		{"GET", "/n.json", "", nil, 200, "1", ""},
+	} {
+		rec := do(c.method, c.path, c.body, c.header...)
+		if rec.Code != c.code || c.code != 400 && rec.Body.String() != c.answer || rec.Header().Get("ETag") != c.etag {
+			t.Errorf("%s %s %s %q: %d %q ETag %q, want %d %q ETag %q", c.method, c.path, c.body, c.header,
+				rec.Code, rec.Body, rec.Header().Get("ETag"), c.code, c.answer, c.etag)
+		}
 	}
 }

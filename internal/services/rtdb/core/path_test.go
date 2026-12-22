@@ -26,6 +26,8 @@ func TestParsePath(t *testing.T) {
 		{"/a[0]", "", ErrInvalidPath},
 		{"/a\x01", "", ErrInvalidPath},
 		{"/a\x7f", "", ErrInvalidPath},
+		{"/a\xff", "", ErrInvalidPath}, // not UTF-8: %FF in a REST path
+		{"/a\xed\xa0\x80/b", "", ErrInvalidPath},
 		{"/.info/connected", "", ErrInvalidPath},
 		{"/a/.priority", "", ErrInvalidPath}, // only writes address priorities
 		{strings.Repeat("/s", 32), strings.Repeat("s/", 31) + "s", nil},

@@ -69,9 +69,13 @@ func (q *Query) field(name string) any {
 
 // Change is one location a write replaces and the value it puts there; a nil value deletes.
 // A set is one Change; an update is one Change per child it names (see Update).
+//
+// Unchanged marks a write that leaves the data at Path as the other changes make it, such as
+// setting a priority: Value is ignored, but Path still needs a .write that grants it.
 type Change struct {
-	Path  []string
-	Value any
+	Path      []string
+	Value     any
+	Unchanged bool
 }
 
 // Update expands an update at path into its changes: each key, which may be a deeper path
@@ -152,7 +156,12 @@ func (rs *Ruleset) canWrite(ctx context.Context, env Env, trace tracer, changes 
 		return true, nil
 	}
 	w := &world{ctx: ctx, src: env.Data, cache: map[string]Node{}}
+	var unchanged []change
 	for _, c := range changes {
+		if c.Unchanged {
+			unchanged = append(unchanged, change{path: c.Path})
+			continue
+		}
 		v, err := normalize(c.Value, 0)
 		if err != nil {
 			return false, err
@@ -162,7 +171,7 @@ func (rs *Ruleset) canWrite(ctx context.Context, env Env, trace tracer, changes 
 	ev := newEvaluator(w, env, trace)
 	ev.query = &Query{} // a write has no query: every field is false or null (emulator 4.11.2)
 	validated := map[validation]bool{}
-	for _, c := range w.changes {
+	for _, c := range append(w.changes[:len(w.changes):len(w.changes)], unchanged...) {
 		ok := rs.checkChange(ev, c, validated)
 		if w.err != nil {
 			return false, w.err

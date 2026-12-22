@@ -15,10 +15,10 @@ import (
 // Database is the single writer of one database (ADR-019): a goroutine that owns an inbox
 // and applies commands in the order they arrive. It groups up to maxBatch waiting commands in
 // one Postgres transaction, advances the database's seq in that same transaction, and only
-// after the commit hands the changes to the commit hook and the replies to their callers.
-// Every listener therefore sees one order of writes, the order of the database itself, and a
-// change reaches listeners before its writer's ack. Reads go through the inbox too, so a
-// connection reads its own writes.
+// after the commit hands the changes to the commit hook, then to the listeners and the replies
+// to their callers, command by command. Every listener therefore sees one order of writes, the
+// order of the database itself, and a change reaches listeners before its writer's ack. Reads go
+// through the inbox too, so a connection reads its own writes.
 type Database struct {
 	project int64
 	name    string
@@ -244,17 +244,22 @@ func (d *Database) execute(batch []*command) {
 	if len(commit.Changes) > 0 {
 		d.info.Seq = commit.Seq
 	}
-	// Pushes go first, then the hook, then the replies: a writer's own listens get the data
-	// before its ack, and a listen's data comes before its ok.
-	for _, dl := range state.deliveries {
-		if dl.sess.sink != nil {
-			dl.sess.sink.Push(dl.push)
-		}
-	}
 	if len(commit.Changes) > 0 && d.onCommit != nil {
 		d.onCommit(commit)
 	}
+	// Each command's pushes go right before its own reply, in the order the commands ran: a
+	// writer's own listens get the data before its ack, and a listen's data come before its ok.
+	// No push may overtake the ok of a listen that ran before the write that made it: until
+	// that ok, a client whose listen found nothing drops updates below its path, and the ok
+	// then tells it that there is nothing there.
+	pushes := state.deliveries
 	for i, c := range batch {
+		for len(pushes) > 0 && pushes[0].command == i {
+			if dl := pushes[0]; dl.sess.sink != nil {
+				dl.sess.sink.Push(dl.push)
+			}
+			pushes = pushes[1:]
+		}
 		c.done(results[i])
 	}
 }
@@ -306,7 +311,7 @@ func (d *Database) apply(ctx context.Context, batch []*command, state *batchStat
 		return err != nil
 	}
 	for i, c := range batch {
-		state.sent = nil
+		state.sent, state.command = nil, i
 		switch {
 		case c.barrier:
 			continue
@@ -415,16 +420,25 @@ func (d *Database) apply(ctx context.Context, batch []*command, state *batchStat
 			} else if err != nil {
 				continue
 			}
+			if err := ch.checkPriorities(ctx, tx); failed(i, err) {
+				return nil, Commit{}, nil, err
+			} else if err != nil {
+				continue
+			}
 		}
 		if !d.rate.allow(now, c.write.Size) {
 			results[i].Err = ErrWriteRate
 			continue
 		}
-		if err := ch.store(ctx, tx); err != nil {
+		if err := ch.storeAll(ctx, tx); err != nil {
 			return nil, Commit{}, nil, err
 		}
 		results[i].Node, results[i].Merge = ch.Value, ch.Merge
 		changes = append(changes, ch)
+		// Before the pushes: a listen the write takes the right to read from does not get it.
+		if err := d.recheckReaders(ctx, tx, ch, state, now); err != nil {
+			return nil, Commit{}, nil, err
+		}
 		if err := d.fanout(ctx, tx, ch, state); err != nil {
 			return nil, Commit{}, nil, err
 		}
@@ -524,13 +538,15 @@ func (d *Database) load(ctx context.Context, tx StoreTx, p Path) (*Node, error) 
 // query the rules cannot index is served whole and untagged, with the no_index warning.
 func (d *Database) startListen(ctx context.Context, tx StoreTx, a *access, c *listenCmd, state *batchState, now time.Time) (Result, error) {
 	l := c.l
-	if err := d.mayRead(ctx, tx, a, l.path, l.query.rules(), now); err != nil {
+	reads, err := d.mayListen(ctx, tx, a, l.path, l.query.rules(), now)
+	if err != nil {
 		var e *Error
 		if errors.As(err, &e) {
 			return Result{Err: err}, nil
 		}
 		return Result{}, err
 	}
+	l.reads = reads
 	n, err := d.load(ctx, tx, l.path)
 	if err != nil {
 		var e *Error
@@ -570,25 +586,52 @@ func (d *Database) startListen(ctx context.Context, tx StoreTx, a *access, c *li
 // revoke_unauth.json and auth_change.json). The emulator's order of the pushes follows no rule
 // a client could rely on; here it is by path, then by query.
 func (d *Database) revokeListens(ctx context.Context, tx StoreTx, s *Session, state *batchState, now time.Time) error {
-	ls := d.listeners.of(s)
+	return d.recheck(ctx, tx, d.listeners.of(s), state, now)
+}
+
+// recheckReaders checks again the listens whose .read rules looked at data a change wrote, and
+// cancels those it takes the right to read from, as the emulator 4.11.2 does: someone removed
+// from a room's members stops receiving its messages with that write. Only the listens whose
+// verdict the change can alter are checked, so a write no rule looks at costs nothing.
+func (d *Database) recheckReaders(ctx context.Context, tx StoreTx, ch Change, state *batchState, now time.Time) error {
+	seen := map[*listen]bool{}
+	var ls []*listen
+	for _, t := range ch.targets() {
+		d.listeners.reads.around(t, func(l *listen) {
+			if !seen[l] {
+				seen[l] = true
+				ls = append(ls, l)
+			}
+		})
+	}
+	return d.recheck(ctx, tx, ls, state, now)
+}
+
+// recheck checks listens against the rules, each as its session is now, and cancels those no
+// longer permitted.
+func (d *Database) recheck(ctx context.Context, tx StoreTx, ls []*listen, state *batchState, now time.Time) error {
 	slices.SortFunc(ls, func(a, b *listen) int {
 		if c := comparePaths(a.path, b.path); c != 0 {
 			return c
 		}
 		return strings.Compare(a.key(), b.key())
 	})
-	a := s.access()
+	shared := &sharedPeeks{StoreTx: tx, seen: map[string]peek{}}
 	for _, l := range ls {
-		ok, err := d.readable(ctx, tx, a, l.path, l.query.rules(), now)
+		ok, reads, err := d.readable(ctx, shared, l.sess.access(), l.path, l.query.rules(), now)
 		if err != nil {
 			return err
 		}
 		if ok {
+			if !slices.EqualFunc(reads, l.reads, slices.Equal[Path]) {
+				old := d.listeners.setReads(l, reads)
+				state.undo = append(state.undo, func() { d.listeners.setReads(l, old) })
+			}
 			continue
 		}
-		d.listeners.remove(s, l.key())
+		d.listeners.remove(l.sess, l.key())
 		state.undo = append(state.undo, func() { d.listeners.add(l) })
-		state.deliver(s, Push{Action: PushCancel, Path: l.path, Query: l.spec})
+		state.deliver(l.sess, Push{Action: PushCancel, Path: l.path, Query: l.spec})
 	}
 	return nil
 }

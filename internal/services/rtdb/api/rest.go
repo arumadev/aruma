@@ -128,10 +128,11 @@ func (a *API) serveREST(w http.ResponseWriter, r *http.Request, t core.Target) {
 func readREST(r *http.Request) (*restRequest, error) {
 	q := r.URL.Query()
 	req := &restRequest{method: r.Method}
-	// X-HTTP-Method-Override lets a client that can only send GET and POST send the others.
+	// X-HTTP-Method-Override lets a client that can only send GET and POST send the others. The
+	// query parameter counts on a POST only (emulator 4.11.2): a link must never write.
 	if o := r.Header.Get("X-HTTP-Method-Override"); o != "" {
 		req.method = strings.ToUpper(o)
-	} else if o := q.Get("x-http-method-override"); o != "" {
+	} else if o := q.Get("x-http-method-override"); o != "" && r.Method == http.MethodPost {
 		req.method = strings.ToUpper(o)
 	}
 	switch req.method {
@@ -232,6 +233,9 @@ func readREST(r *http.Request) (*restRequest, error) {
 		}
 		req.ifNone = &v
 	}
+	if req.ifMatch != nil && req.ifNone != nil {
+		return nil, restErr(400, "The 'if-none-match' and 'if-match' headers cannot both be set in one request")
+	}
 	if (req.ifMatch != nil || req.ifNone != nil) && (req.shallow || req.query != nil || req.silent) {
 		return nil, restErr(400, "Mixing 'shallow', querying parameters or 'print=silent' and if-match or if-none-match requests is not supported")
 	}
@@ -326,7 +330,7 @@ func (a *API) restGet(ctx context.Context, w http.ResponseWriter, s *core.Sessio
 		etag := etagOf(n)
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Access-Control-Expose-Headers", "ETag")
-		if req.ifNone != nil && *req.ifNone == etag {
+		if req.ifNone != nil && matches(*req.ifNone, n) {
 			if !req.etag {
 				w.Header().Del("ETag")
 			}
@@ -395,7 +399,9 @@ func (a *API) shallow(ctx context.Context, t core.Target, path string, limit int
 }
 
 // restSet answers a PUT, and a DELETE as a PUT of null; with if-match only while the node's
-// ETag is still the one given, else 412 with the current value and its ETag.
+// ETag is still the one given, else 412 with the current value and its ETag, and with
+// if-none-match only while it is another. "*" stands for the ETag of any node that exists, so
+// if-none-match: * creates a node and never replaces one (emulator 4.11.2).
 func (a *API) restSet(ctx context.Context, w http.ResponseWriter, r *http.Request, s *core.Session, req *restRequest) {
 	if _, err := core.ParseWritePath(req.path); err != nil {
 		writeRESTError(w, err)
@@ -409,49 +415,93 @@ func (a *API) restSet(ctx context.Context, w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	// An if-match with an ETag is the hash of a conditional write. The other conditions are
+	// checked on the node as read, and the write holds only while the node stays that one, so
+	// the check and the write are one; when it changed in between, the check runs again.
+	exact := req.ifMatch != nil && *req.ifMatch != "*"
+	checked := !exact && (req.ifMatch != nil || req.ifNone != nil)
 	var hash *string
-	if req.ifMatch != nil && *req.ifMatch != "*" {
+	if exact {
 		h := *req.ifMatch
 		if h == nullETag {
 			h = ""
 		}
 		hash = &h
 	}
-	if req.ifNone != nil {
-		// Unless the node's ETag is the one given: read it, then write on condition that it
-		// has not changed since, so the check and the write are one.
-		cur, err := await(ctx, func(done func(*core.Node, error)) { s.GetREST(req.path, nil, false, done) })
-		if err != nil {
-			writeRESTError(w, err)
-			return
-		}
-		if etagOf(cur) == *req.ifNone {
-			// 412 with the value, as for if-match, but without its ETag, which the client
-			// just sent (emulator 4.11.2).
-			body := cur.JSON()
-			if req.export {
-				body = cur.ExportJSON()
+	var n *core.Node
+	for {
+		if checked {
+			cur, err := readNode(ctx, s, req.path)
+			if err != nil {
+				writeRESTError(w, err)
+				return
 			}
-			writeRESTBody(w, http.StatusPreconditionFailed, body, &restRequest{pretty: req.pretty})
+			if req.ifMatch != nil && !matches(*req.ifMatch, cur) || req.ifNone != nil && matches(*req.ifNone, cur) {
+				// For if-none-match the value comes without its ETag, which the client
+				// just sent (emulator 4.11.2).
+				writeStale(w, cur, req, req.ifMatch != nil)
+				return
+			}
+			h := core.Hash(cur)
+			hash = &h
+		}
+		var err error
+		n, err = await(ctx, func(done func(*core.Node, error)) { s.SetREST(req.path, data, hash, done) })
+		switch {
+		case err == nil:
+		case errors.Is(err, core.ErrDataStale) && checked:
+			continue
+		case errors.Is(err, core.ErrDataStale):
+			// The value is read anew, with the rules of a read: a client that may not read
+			// the node gets 401, not its data. The Admin SDKs' transactions retry with it
+			// (ref.go:247-281, db.py:376-420).
+			cur, err := readNode(ctx, s, req.path)
+			if err != nil {
+				writeRESTError(w, err)
+				return
+			}
+			writeStale(w, cur, req, true)
+			return
+		default:
+			writeRESTError(w, dataError(err))
 			return
 		}
-		h := core.Hash(cur)
-		hash = &h
-	}
-	n, err := await(ctx, func(done func(*core.Node, error)) { s.SetREST(req.path, data, hash, done) })
-	if errors.Is(err, core.ErrDataStale) {
-		a.restStale(ctx, w, s, req)
-		return
-	}
-	if err != nil {
-		writeRESTError(w, dataError(err))
-		return
+		break
 	}
 	if req.etag || req.ifNone != nil {
 		w.Header().Set("ETag", etagOf(n))
 		w.Header().Set("Access-Control-Expose-Headers", "ETag")
 	}
 	writeRESTBody(w, http.StatusOK, n.EchoJSON(), req)
+}
+
+// matches reports whether the ETag of a condition is n's; "*" is that of any node but null.
+func matches(etag string, n *core.Node) bool {
+	return etag == etagOf(n) || etag == "*" && !n.IsNull()
+}
+
+// readNode reads what a write at path replaces: the node there, or a node's priority for a path
+// that ends in .priority.
+func readNode(ctx context.Context, s *core.Session, path string) (*core.Node, error) {
+	node, priority := strings.CutSuffix(strings.TrimSuffix(path, "/"), "/"+core.PriorityKey)
+	n, err := await(ctx, func(done func(*core.Node, error)) { s.GetREST(node, nil, false, done) })
+	if priority {
+		n = n.Priority()
+	}
+	return n, err
+}
+
+// writeStale answers a conditional write that does not hold: 412 with the value as it is.
+func writeStale(w http.ResponseWriter, cur *core.Node, req *restRequest, etag bool) {
+	if etag {
+		w.Header().Set("ETag", etagOf(cur))
+		w.Header().Set("Access-Control-Expose-Headers", "ETag")
+	}
+	body := cur.JSON()
+	if req.export {
+		body = cur.ExportJSON()
+	}
+	writeRESTBody(w, http.StatusPreconditionFailed, body, &restRequest{pretty: req.pretty})
 }
 
 // dataError is an error found in a write's data as REST names it: the path errors of the
@@ -466,29 +516,6 @@ func dataError(err error) error {
 		return core.ErrInvalidData
 	}
 	return err
-}
-
-// restStale answers a conditional write whose ETag no longer matches: 412 with the value as it
-// is and its ETag, which the Admin SDKs' transactions retry with (ref.go:247-281, db.py:376-420).
-// The value is read anew, with the rules of a read: a client that may not read the node gets
-// 401, not its data.
-func (a *API) restStale(ctx context.Context, w http.ResponseWriter, s *core.Session, req *restRequest) {
-	path := req.path
-	if p, ok := strings.CutSuffix(path, "/"+core.PriorityKey); ok {
-		path = p
-	}
-	n, err := await(ctx, func(done func(*core.Node, error)) { s.GetREST(path, nil, false, done) })
-	if err != nil {
-		writeRESTError(w, err)
-		return
-	}
-	w.Header().Set("ETag", etagOf(n))
-	w.Header().Set("Access-Control-Expose-Headers", "ETag")
-	body := n.JSON()
-	if req.export {
-		body = n.ExportJSON()
-	}
-	writeRESTBody(w, http.StatusPreconditionFailed, body, &restRequest{pretty: req.pretty})
 }
 
 // restPush answers a POST: the data as a new child under a push id made here, as the SDKs make
