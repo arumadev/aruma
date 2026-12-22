@@ -15,7 +15,7 @@ aruma config check
 | `ARUMA_DATABASE_URL` | yes | | PostgreSQL connection URL. `pool_max_conns` in it sizes the connection pool; without it the pool holds at most max(16, 4 × CPUs) connections, up to 64, opened on demand. The server logs the size at startup and warns when Postgres's `max_connections` is too low for it, see the [operator guide](../guides/operations.md#6-capacity-descriptors-and-the-database-pool) |
 | `ARUMA_DATABASE_TIMEOUT` | | `15s` | How long a request waits for Postgres, 1s to 10m: for a connection from the pool, then for each statement's answer. Past it the request answers 503 `UNAVAILABLE`, see [Database timeout](#database-timeout) |
 | `ARUMA_PUBLIC_URL` | yes | | The address your SDKs reach, for example `https://aruma.example.com` |
-| `ARUMA_MASTER_KEY` | yes | | 32 random bytes in base64 (`openssl rand -base64 32`). Every other key is derived from it |
+| `ARUMA_MASTER_KEY` | yes | | 32 random bytes in base64 (`openssl rand -base64 32`). Every other key is derived from it. The server does not start when it is not the key the database was encrypted with |
 | `ARUMA_LISTEN` | | `:8080` | The single public entry point |
 | `ARUMA_METRICS_LISTEN` | | `127.0.0.1:9464` | Private address for `/metrics`. The value `-` disables it |
 | `ARUMA_SIGNUP_OPEN` | | `false` | Let anyone create an account from the console |

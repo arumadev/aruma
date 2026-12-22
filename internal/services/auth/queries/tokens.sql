@@ -48,6 +48,14 @@ UPDATE auth.signing_keys SET
     private_key_enc = CASE WHEN @state = 'destroyed' THEN NULL ELSE private_key_enc END
 WHERE project_number = @project_number AND kid = @kid;
 
+-- name: ListSealedKeys :many
+-- scope: global — the start-up check of the master key: a page of the private keys stored,
+-- after the last one a page returned.
+SELECT kid, private_key_enc FROM auth.signing_keys
+WHERE private_key_enc IS NOT NULL AND kid > @after::text
+ORDER BY kid
+LIMIT @page_size;
+
 -- name: ListRotationDue :many
 -- scope: global — the rotation job walks every project's active keys.
 SELECT project_number, purpose, kid, activated_at FROM auth.signing_keys

@@ -33,6 +33,7 @@ import (
 	authapi "github.com/arumadev/aruma/internal/services/auth/api"
 	authconsole "github.com/arumadev/aruma/internal/services/auth/console"
 	identity "github.com/arumadev/aruma/internal/services/auth/core"
+	"github.com/arumadev/aruma/internal/services/auth/tokens"
 	docapi "github.com/arumadev/aruma/internal/services/documents/api"
 	docconsole "github.com/arumadev/aruma/internal/services/documents/console"
 	documents "github.com/arumadev/aruma/internal/services/documents/core"
@@ -357,7 +358,8 @@ func (a *App) AnnounceSetup(ctx context.Context) error {
 }
 
 // Serve runs the server until ctx is cancelled. It refuses to start on an outdated schema or
-// one newer than the binary, and never migrates it itself (ADR-009).
+// one newer than the binary, and never migrates it itself (ADR-009). It refuses a master key that
+// is not the database's too, before anything is written with it.
 func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, version string) error {
 	pool, err := store.Open(ctx, cfg.DatabaseURL.Reveal(), store.Timeout(cfg.DatabaseTimeout))
 	if err != nil {
@@ -366,6 +368,9 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, version
 	// The pool closes last, after every service has drained its writes on it (below).
 	defer pool.Close()
 	if err := store.CheckCurrent(ctx, pool); err != nil {
+		return err
+	}
+	if err := checkMasterKey(ctx, cfg, pool, logger); err != nil {
 		return err
 	}
 	store.CheckPoolSize(ctx, pool, cfg.DatabaseURL.Reveal(), logger)
@@ -463,6 +468,23 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, version
 	}
 	if runErr != nil {
 		return fmt.Errorf("serve: %w", runErr)
+	}
+	return nil
+}
+
+// checkMasterKey refuses a master key that opens nothing the database holds (tokens.CheckMasterKey).
+func checkMasterKey(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger) error {
+	keys, err := crypto.NewKeys(cfg.MasterKeyBytes())
+	if err != nil {
+		return err
+	}
+	unreadable, err := tokens.CheckMasterKey(ctx, pool, keys)
+	if err != nil {
+		return err
+	}
+	if unreadable > 0 {
+		logger.Warn("some signing keys were encrypted with another master key: their projects cannot sign users in until you rotate those keys twice with emergency rotation (Authentication, Settings)",
+			"unreadable", unreadable)
 	}
 	return nil
 }

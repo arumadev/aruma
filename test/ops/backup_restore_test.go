@@ -297,8 +297,9 @@ func objectKey(t *testing.T, d *deployment, name string, p *project) string {
 }
 
 // TestRestoreWithAnotherMasterKey: every key derives from ARUMA_MASTER_KEY, so a restore under
-// another key cannot serve the data. What it must not do is issue anything: no ID token, no
-// access with a CLI token. With the right key the same files serve everything.
+// another key cannot serve the data. The server refuses to start, says which setting is wrong and
+// changes nothing: the same database under the right key serves everything. With the key lost for
+// good, deleting the signing keys, as the operations guide says, starts it again.
 func TestRestoreWithAnotherMasterKey(t *testing.T) {
 	needPGTools(t)
 	d := newDeployment(t, headBinary(t), "src")
@@ -311,36 +312,45 @@ func TestRestoreWithAnotherMasterKey(t *testing.T) {
 	d.stop()
 
 	r := restoreInto(t, d, b, newMasterKey())
-	if err := r.start(); err != nil {
-		t.Logf("the server refuses to start under another master key: %v", err)
-	} else {
-		a := newAPI(t, r.base())
-		if s := signIn(a, p, al.Email, al.Password); s.Status == 200 || s.str("idToken") != "" {
-			t.Errorf("sign-in under another master key issued a token: %s", s)
-		}
-		if s := refresh(a, p, al.Refresh); s.Status == 200 {
-			t.Errorf("a refresh token of the old key works under another one: %s", s)
-		}
-		if s := a.do("GET", "/console/v1/projects", bearer(fx.PAT), nil); s.Status == 200 {
-			t.Errorf("a CLI token of the old key works under another one")
-		}
-		// The failure is loud in the log, not silent.
-		if !strings.Contains(r.log.String(), "cannot open envelope") {
-			t.Errorf("the log does not say why sign-in fails:\n%s", r.log.String())
-		}
+	if err := r.start(); err == nil {
 		r.stop()
-		// The server under the wrong key changed nothing: the same database under the right key
-		// serves everything.
-		r.key = d.key
-		r.mustStart()
-		if s := signIn(newAPI(t, r.base()), p, al.Email, al.Password); s.Status != 200 {
-			t.Errorf("sign-in under the right key, after a start under another one: %s", s)
-		}
-		if s := refresh(newAPI(t, r.base()), p, al.Refresh); s.Status != 200 {
-			t.Errorf("a refresh token under the right key, after a start under another one: %s", s)
-		}
-		r.stop()
+		t.Fatal("the server started under another master key")
 	}
+	if log := r.log.String(); !strings.Contains(log, "ARUMA_MASTER_KEY") {
+		t.Errorf("the log does not name ARUMA_MASTER_KEY:\n%s", log)
+	}
+	wrong := r.key
+	r.key = d.key
+	r.mustStart()
+	if s := signIn(newAPI(t, r.base()), p, al.Email, al.Password); s.Status != 200 {
+		t.Errorf("sign-in under the right key, after a refused start under another one: %s", s)
+	}
+	if s := refresh(newAPI(t, r.base()), p, al.Refresh); s.Status != 200 {
+		t.Errorf("a refresh token under the right key, after a refused start under another one: %s", s)
+	}
+	r.stop()
+
+	r.key = wrong
+	conn, err := pgx.Connect(t.Context(), r.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), `DELETE FROM auth.signing_keys`); err != nil {
+		t.Fatal(err)
+	}
+	r.mustStart()
+	if s := signIn(newAPI(t, r.base()), p, al.Email, al.Password); s.Status != 200 {
+		t.Errorf("sign-in under a new master key once the signing keys are gone: %s", s)
+	}
+	// Nothing of the old key works: no session, no CLI token.
+	if s := refresh(newAPI(t, r.base()), p, al.Refresh); s.Status == 200 {
+		t.Errorf("a refresh token of the old key works under another one: %s", s)
+	}
+	if s := newAPI(t, r.base()).do("GET", "/console/v1/projects", bearer(fx.PAT), nil); s.Status == 200 {
+		t.Errorf("a CLI token of the old key works under another one")
+	}
+	r.stop()
 
 	// The same files under the right key.
 	r2 := restoreInto(t, d, b, d.key)
