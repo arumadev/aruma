@@ -441,6 +441,9 @@ type objectWrite struct {
 	// blobKey is the durable file at an object key, written or promoted before the commit.
 	blobKey string
 	pre     Preconditions
+	// ruled is the decision the rules took before the commit, checked again by it when the name's
+	// object is no longer the one they saw.
+	ruled decision
 	// reserved is the quota the write holds, turned into used bytes by the commit.
 	reserved int64
 	// session is the id hash of the upload session it finalizes; nil for Insert and Rewrite.

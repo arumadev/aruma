@@ -601,14 +601,15 @@ func (s *Service) finalize(ctx context.Context, b Bucket, sess queries.StorageUp
 	if ctx, err = s.prepareRules(ctx, b, p); err != nil {
 		return active, err
 	}
-	if err := s.decideCreate(ctx, b, p, &o, pre, surface); err != nil {
+	ruled, err := s.decideCreate(ctx, b, p, &o, pre, surface)
+	if err != nil {
 		return s.failSession(ctx, sess, err)
 	}
 	key, err := s.placeBlob(ctx, &sess)
 	if err != nil {
 		return active, err
 	}
-	obj, err := s.commitObject(ctx, objectWrite{bucket: b, object: o, blobKey: key, pre: pre,
+	obj, err := s.commitObject(ctx, objectWrite{bucket: b, object: o, blobKey: key, pre: pre, ruled: ruled,
 		reserved: sess.ReservedBytes, session: sess.IDHash})
 	if err != nil {
 		// Unless terminal, the session keeps blob_key: its next finalize commits the moved file,
