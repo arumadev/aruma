@@ -65,7 +65,7 @@ func (s *PGStore) LoggedCommits(ctx context.Context, db DB, after int64, limit i
 			AfterSeq: after, MaxSeq: after + int64(max(limit, 1))})
 		return err
 	})
-	rows, err := s.pool.Query(ctx, sql, args...)
+	rows, err := s.reads.Query(ctx, sql, args...)
 	if err != nil {
 		return 0, time.Time{}, nil, err
 	}
@@ -155,7 +155,7 @@ func (s *PGStore) ChangesSince(ctx context.Context, db DB, r ChangesRequest, eac
 	if err := s.serving(); err != nil {
 		return false, err
 	}
-	w, err := s.q.ChangesWindow(ctx, queries.ChangesWindowParams{ProjectNumber: db.Project, DatabaseID: db.ID,
+	w, err := queries.New(s.reads).ChangesWindow(ctx, queries.ChangesWindowParams{ProjectNumber: db.Project, DatabaseID: db.ID,
 		Since: r.Since, RetentionSecs: s.changelogRetention.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, &DatabaseNotFoundError{ProjectID: db.ProjectID, DatabaseID: db.ID}
@@ -187,7 +187,7 @@ func (s *PGStore) ChangesSince(ctx context.Context, db DB, r ChangesRequest, eac
 		_, err := q.ChangesBetween(ctx, arg)
 		return err
 	})
-	rows, err := s.pool.Query(ctx, sql, args...)
+	rows, err := s.reads.Query(ctx, sql, args...)
 	if err != nil {
 		return false, err
 	}

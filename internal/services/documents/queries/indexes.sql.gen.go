@@ -583,12 +583,18 @@ WITH k AS (
 ), s AS (
     SELECT k.key, k.ord,
         sum(coalesce(d.size, 0)) OVER (ORDER BY k.ord) - coalesce(d.size, 0) AS before
-    FROM k LEFT JOIN documents.documents d ON d.project_number = $1
-        AND d.database_id = $2 AND d.name_key = k.key
+    FROM k LEFT JOIN LATERAL (
+        SELECT x.size FROM documents.documents x
+        WHERE x.project_number = $1 AND x.database_id = $2 AND x.name_key = k.key
+        LIMIT 1
+    ) d ON true
 )
 SELECT s.ord::bigint AS ord, d.name, d.doc, d.create_time, d.update_time
-FROM s LEFT JOIN documents.documents d ON d.project_number = $1
-    AND d.database_id = $2 AND d.name_key = s.key
+FROM s LEFT JOIN LATERAL (
+    SELECT x.name, x.doc, x.create_time, x.update_time FROM documents.documents x
+    WHERE x.project_number = $1 AND x.database_id = $2 AND x.name_key = s.key
+    LIMIT 1
+) d ON true
 WHERE s.ord = 1 OR s.before < $3::bigint
 ORDER BY s.ord
 `
@@ -604,14 +610,17 @@ type GetDocumentsWithinRow struct {
 	Ord        int64
 	Name       []byte
 	Doc        []byte
-	CreateTime *time.Time
-	UpdateTime *time.Time
+	CreateTime time.Time
+	UpdateTime time.Time
 }
 
 // The documents of @name_keys in their order, as far as @budget bytes of them (by size) go: the
 // first key always, then each key while the documents before it hold less than @budget. A key
 // without a document comes with a NULL name and costs nothing. The sizes are read first, so a
-// document past the budget is not read.
+// document past the budget is not read. Each key is looked up by the primary key: a LATERAL
+// subquery, which its LIMIT keeps from being flattened into a join, as DeleteIndexEntries does
+// (commit.sql). A join was planned from the statistics: a database loaded since they were taken,
+// or never analyzed, compared every key with every document of the database.
 func (q *Queries) GetDocumentsWithin(ctx context.Context, arg GetDocumentsWithinParams) ([]GetDocumentsWithinRow, error) {
 	rows, err := q.db.Query(ctx, getDocumentsWithin,
 		arg.ProjectNumber,

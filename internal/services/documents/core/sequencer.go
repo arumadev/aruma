@@ -49,14 +49,14 @@ const (
 	commitAttempts = 5
 )
 
-// commitSettings are the commit transaction's own timeouts (ADR-024 §2.3), SET LOCAL so that they
-// leave the shared connection as they found it. A commit that holds the sequencer row and goes
+// commitSettings are the commit transaction's own timeouts (ADR-024 §2.3) and planner settings
+// (indexplans.go), SET LOCAL so that they leave the shared connection as they found it. A commit that holds the sequencer row and goes
 // silent stops every commit of its database until the server ends its session.
-var commitSettings = []string{
+var commitSettings = append([]string{
 	"SET LOCAL idle_in_transaction_session_timeout = '5s'",
 	"SET LOCAL statement_timeout = '10s'",
 	"SET LOCAL lock_timeout = '5s'",
-}
+}, indexPlansLocal()...)
 
 // Notifier hears of a database's commits: the hub (F3) releases events in seq order from it.
 // Committed is called after COMMIT returned; Unknown when the connection was lost after COMMIT

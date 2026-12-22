@@ -17,9 +17,10 @@ LEFT JOIN LATERAL (
     SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
     FROM documents.documents d
     WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-        AND d.cg_hash = $1 AND d.collection_id = $2
-        AND d.name_key >= $3 AND d.name_key < $4 AND d.name > $5
-    ORDER BY d.name_key
+        AND (d.cg_hash, d.name_key) >= ($1::bytea, $2::bytea)
+        AND (d.cg_hash, d.name_key) < ($1::bytea, $3::bytea)
+        AND d.collection_id = $4 AND d.name > $5
+    ORDER BY d.cg_hash, d.name_key
     LIMIT $6
 ) x ON true
 WHERE s.project_number = $7 AND s.database_id = $8
@@ -28,9 +29,9 @@ ORDER BY x.name_key
 
 type ScanGroupParams struct {
 	CgHash        []byte
-	CollectionID  string
 	Lo            []byte
 	Hi            []byte
+	CollectionID  string
 	After         []byte
 	RowLimit      int32
 	ProjectNumber int64
@@ -49,9 +50,9 @@ type ScanGroupRow struct {
 func (q *Queries) ScanGroup(ctx context.Context, arg ScanGroupParams) ([]ScanGroupRow, error) {
 	rows, err := q.db.Query(ctx, scanGroup,
 		arg.CgHash,
-		arg.CollectionID,
 		arg.Lo,
 		arg.Hi,
+		arg.CollectionID,
 		arg.After,
 		arg.RowLimit,
 		arg.ProjectNumber,
@@ -89,19 +90,24 @@ FROM documents.sequencer s
 JOIN documents.databases b ON b.project_number = s.project_number AND b.database_id = s.database_id
 LEFT JOIN LATERAL (
     SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time FROM (
-        SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-        FROM documents.documents d
-        WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-            AND d.cg_hash = $1 AND d.collection_id = $2
-            AND d.name_key >= $3 AND d.name_key < $4 AND d.name > $5
-            AND d.update_time <= $6::timestamptz
+        (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+         FROM documents.documents d
+         WHERE d.project_number = s.project_number AND d.database_id = s.database_id
+             AND (d.cg_hash, d.name_key) >= ($1::bytea, $2::bytea)
+             AND (d.cg_hash, d.name_key) < ($1::bytea, $3::bytea)
+             AND d.collection_id = $4 AND d.name > $5 AND d.update_time <= $6::timestamptz
+         ORDER BY d.cg_hash, d.name_key
+         LIMIT $7)
         UNION ALL
-        SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-        FROM documents.versions v
-        WHERE v.project_number = s.project_number AND v.database_id = s.database_id
-            AND v.cg_hash = $1 AND v.collection_id = $2
-            AND v.name_key >= $3 AND v.name_key < $4 AND v.name > $5
-            AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+        (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+         FROM documents.versions v
+         WHERE v.project_number = s.project_number AND v.database_id = s.database_id
+             AND (v.cg_hash, v.name_key) >= ($1::bytea, $2::bytea)
+             AND (v.cg_hash, v.name_key) < ($1::bytea, $3::bytea)
+             AND v.collection_id = $4 AND v.name > $5
+             AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+         ORDER BY v.cg_hash, v.name_key
+         LIMIT $7)
     ) y
     ORDER BY y.name_key
     LIMIT $7
@@ -112,9 +118,9 @@ ORDER BY x.name_key
 
 type ScanGroupAtParams struct {
 	CgHash        []byte
-	CollectionID  string
 	Lo            []byte
 	Hi            []byte
+	CollectionID  string
 	After         []byte
 	ReadTime      time.Time
 	RowLimit      int32
@@ -135,9 +141,9 @@ type ScanGroupAtRow struct {
 func (q *Queries) ScanGroupAt(ctx context.Context, arg ScanGroupAtParams) ([]ScanGroupAtRow, error) {
 	rows, err := q.db.Query(ctx, scanGroupAt,
 		arg.CgHash,
-		arg.CollectionID,
 		arg.Lo,
 		arg.Hi,
+		arg.CollectionID,
 		arg.After,
 		arg.ReadTime,
 		arg.RowLimit,
@@ -208,7 +214,8 @@ type ScanRangeRow struct {
 // (a kindless all-descendants query) or of one collection id (a collection group query), in
 // name key order, at the latest or at a read_time as documents.sql's reads are. lo and hi
 // bound the stored name_key, after the whole name; core orders rows that share a cut prefix by
-// name and drops those outside the parent by the whole name.
+// name and drops those outside the parent by the whole name. How the pages are written, and why,
+// is in documents.sql.
 func (q *Queries) ScanRange(ctx context.Context, arg ScanRangeParams) ([]ScanRangeRow, error) {
 	rows, err := q.db.Query(ctx, scanRange,
 		arg.Lo,
@@ -250,17 +257,21 @@ FROM documents.sequencer s
 JOIN documents.databases b ON b.project_number = s.project_number AND b.database_id = s.database_id
 LEFT JOIN LATERAL (
     SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time FROM (
-        SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-        FROM documents.documents d
-        WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-            AND d.name_key >= $1 AND d.name_key < $2 AND d.name > $3
-            AND d.update_time <= $4::timestamptz
+        (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+         FROM documents.documents d
+         WHERE d.project_number = s.project_number AND d.database_id = s.database_id
+             AND d.name_key >= $1 AND d.name_key < $2 AND d.name > $3
+             AND d.update_time <= $4::timestamptz
+         ORDER BY d.name_key
+         LIMIT $5)
         UNION ALL
-        SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-        FROM documents.versions v
-        WHERE v.project_number = s.project_number AND v.database_id = s.database_id
-            AND v.name_key >= $1 AND v.name_key < $2 AND v.name > $3
-            AND v.begin_time <= $4::timestamptz AND v.end_time > $4::timestamptz
+        (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+         FROM documents.versions v
+         WHERE v.project_number = s.project_number AND v.database_id = s.database_id
+             AND v.name_key >= $1 AND v.name_key < $2 AND v.name > $3
+             AND v.begin_time <= $4::timestamptz AND v.end_time > $4::timestamptz
+         ORDER BY v.name_key
+         LIMIT $5)
     ) y
     ORDER BY y.name_key
     LIMIT $5
