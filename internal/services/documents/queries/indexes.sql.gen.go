@@ -504,6 +504,46 @@ func (q *Queries) CountFieldOverrides(ctx context.Context, arg CountFieldOverrid
 	return count, err
 }
 
+const countIndexEntries = `-- name: CountIndexEntries :one
+SELECT count(*) AS n, max(x.key)::bytea AS last FROM (
+    SELECT e.key FROM documents.index_entries e
+    WHERE e.project_number = $1 AND e.database_id = $2 AND e.index_id = $3
+        AND e.key >= $4 AND e.key < $5
+    ORDER BY e.key
+    LIMIT $6
+) x
+`
+
+type CountIndexEntriesParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	IndexID       int64
+	Lo            []byte
+	Hi            []byte
+	RowLimit      int32
+}
+
+type CountIndexEntriesRow struct {
+	N    int64
+	Last []byte
+}
+
+// How many of an index's entries have a stored key in [@lo, @hi), up to @row_limit, and the last
+// of them, NULL for none: counted from the primary key alone, without the entries' rows.
+func (q *Queries) CountIndexEntries(ctx context.Context, arg CountIndexEntriesParams) (CountIndexEntriesRow, error) {
+	row := q.db.QueryRow(ctx, countIndexEntries,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.IndexID,
+		arg.Lo,
+		arg.Hi,
+		arg.RowLimit,
+	)
+	var i CountIndexEntriesRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
 const deleteComposite = `-- name: DeleteComposite :exec
 DELETE FROM documents.indexes
 WHERE project_number = $1 AND database_id = $2 AND id = $3 AND state = 'DELETING'

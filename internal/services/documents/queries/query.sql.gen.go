@@ -10,6 +10,250 @@ import (
 	"time"
 )
 
+const countCollection = `-- name: CountCollection :one
+
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.parent_hash, d.name_key) >= ($3::bytea, $4::bytea) AND d.parent_hash <= $3::bytea
+    ORDER BY d.parent_hash, d.name_key
+    LIMIT $5
+) x
+`
+
+type CountCollectionParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	ParentHash    []byte
+	Lo            []byte
+	RowLimit      int32
+}
+
+type CountCollectionRow struct {
+	N    int64
+	Last []byte
+}
+
+// The counts of a query without a filter (core/count.go): a page of a scope's names is counted
+// from the scope's index alone, with no document read, so that where the visibility map has a
+// table's pages (after a vacuum) the table is not read either. The rows are therefore matched on
+// the SHA-256 of the scope alone, and not again on parent and collection_id, which the index does
+// not hold. last is the page's last name_key, NULL when it is empty: the next page starts past
+// it. A caller at a read_time counts both tables in one snapshot.
+func (q *Queries) CountCollection(ctx context.Context, arg CountCollectionParams) (CountCollectionRow, error) {
+	row := q.db.QueryRow(ctx, countCollection,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.ParentHash,
+		arg.Lo,
+		arg.RowLimit,
+	)
+	var i CountCollectionRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countCollectionAt = `-- name: CountCollectionAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.parent_hash, d.name_key) >= ($3::bytea, $4::bytea) AND d.parent_hash <= $3::bytea
+        AND d.update_time <= $5::timestamptz
+    ORDER BY d.parent_hash, d.name_key
+    LIMIT $6
+) x
+`
+
+type CountCollectionAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	ParentHash    []byte
+	Lo            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountCollectionAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountCollectionAt(ctx context.Context, arg CountCollectionAtParams) (CountCollectionAtRow, error) {
+	row := q.db.QueryRow(ctx, countCollectionAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.ParentHash,
+		arg.Lo,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountCollectionAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countCollectionVersionsAt = `-- name: CountCollectionVersionsAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT v.name_key FROM documents.versions v
+    WHERE v.project_number = $1 AND v.database_id = $2
+        AND (v.parent_hash, v.name_key) >= ($3::bytea, $4::bytea) AND v.parent_hash <= $3::bytea
+        AND v.begin_time <= $5::timestamptz AND v.end_time > $5::timestamptz
+    ORDER BY v.parent_hash, v.name_key
+    LIMIT $6
+) x
+`
+
+type CountCollectionVersionsAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	ParentHash    []byte
+	Lo            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountCollectionVersionsAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountCollectionVersionsAt(ctx context.Context, arg CountCollectionVersionsAtParams) (CountCollectionVersionsAtRow, error) {
+	row := q.db.QueryRow(ctx, countCollectionVersionsAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.ParentHash,
+		arg.Lo,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountCollectionVersionsAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countGroup = `-- name: CountGroup :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.cg_hash, d.name_key) >= ($3::bytea, $4::bytea)
+        AND (d.cg_hash, d.name_key) < ($3::bytea, $5::bytea)
+    ORDER BY d.cg_hash, d.name_key
+    LIMIT $6
+) x
+`
+
+type CountGroupParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	CgHash        []byte
+	Lo            []byte
+	Hi            []byte
+	RowLimit      int32
+}
+
+type CountGroupRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountGroup(ctx context.Context, arg CountGroupParams) (CountGroupRow, error) {
+	row := q.db.QueryRow(ctx, countGroup,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.CgHash,
+		arg.Lo,
+		arg.Hi,
+		arg.RowLimit,
+	)
+	var i CountGroupRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countGroupAt = `-- name: CountGroupAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.cg_hash, d.name_key) >= ($3::bytea, $4::bytea)
+        AND (d.cg_hash, d.name_key) < ($3::bytea, $5::bytea)
+        AND d.update_time <= $6::timestamptz
+    ORDER BY d.cg_hash, d.name_key
+    LIMIT $7
+) x
+`
+
+type CountGroupAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	CgHash        []byte
+	Lo            []byte
+	Hi            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountGroupAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountGroupAt(ctx context.Context, arg CountGroupAtParams) (CountGroupAtRow, error) {
+	row := q.db.QueryRow(ctx, countGroupAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.CgHash,
+		arg.Lo,
+		arg.Hi,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountGroupAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countGroupVersionsAt = `-- name: CountGroupVersionsAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT v.name_key FROM documents.versions v
+    WHERE v.project_number = $1 AND v.database_id = $2
+        AND (v.cg_hash, v.name_key) >= ($3::bytea, $4::bytea)
+        AND (v.cg_hash, v.name_key) < ($3::bytea, $5::bytea)
+        AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+    ORDER BY v.cg_hash, v.name_key
+    LIMIT $7
+) x
+`
+
+type CountGroupVersionsAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	CgHash        []byte
+	Lo            []byte
+	Hi            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountGroupVersionsAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountGroupVersionsAt(ctx context.Context, arg CountGroupVersionsAtParams) (CountGroupVersionsAtRow, error) {
+	row := q.db.QueryRow(ctx, countGroupVersionsAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.CgHash,
+		arg.Lo,
+		arg.Hi,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountGroupVersionsAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
 const scanGroup = `-- name: ScanGroup :many
 SELECT s.seq, s.last_ts, x.name, x.doc, x.create_time, x.update_time
 FROM documents.sequencer s

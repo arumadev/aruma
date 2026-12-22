@@ -110,8 +110,10 @@ func TestPlannerDifferentialResumed(t *testing.T) {
 		sq := g.query()
 		var aggs []*pb.StructuredAggregationQuery_Aggregation
 		if i%7 == 0 {
-			aggs = []*pb.StructuredAggregationQuery_Aggregation{
-				{Alias: "n", Operator: &pb.StructuredAggregationQuery_Aggregation_Count_{Count: &pb.StructuredAggregationQuery_Aggregation_Count{}}},
+			// A sum beside the count: a count alone reads no document, and no batch (count.go).
+			aggs = []*pb.StructuredAggregationQuery_Aggregation{countOf("n", -1),
+				{Alias: "s", Operator: &pb.StructuredAggregationQuery_Aggregation_Sum_{Sum: &pb.StructuredAggregationQuery_Aggregation_Sum{
+					Field: &pb.StructuredQuery_FieldReference{FieldPath: "a"}}}},
 			}
 		}
 		before, resumed := indexServed(), resumes.Load()

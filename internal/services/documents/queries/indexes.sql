@@ -213,6 +213,17 @@ WHERE project_number = @project_number AND database_id = @database_id AND index_
 ORDER BY key
 LIMIT @row_limit;
 
+-- name: CountIndexEntries :one
+-- How many of an index's entries have a stored key in [@lo, @hi), up to @row_limit, and the last
+-- of them, NULL for none: counted from the primary key alone, without the entries' rows.
+SELECT count(*) AS n, max(x.key)::bytea AS last FROM (
+    SELECT e.key FROM documents.index_entries e
+    WHERE e.project_number = @project_number AND e.database_id = @database_id AND e.index_id = @index_id
+        AND e.key >= @lo AND e.key < @hi
+    ORDER BY e.key
+    LIMIT @row_limit
+) x;
+
 -- name: IndexReadHead :one
 -- The commit an index read's snapshot is at, and its catalogue version (core/indexread.go).
 SELECT seq, last_ts, catalog_version FROM documents.sequencer

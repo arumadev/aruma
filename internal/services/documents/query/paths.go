@@ -6,8 +6,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Path is how a query was served (ADR-025 §1): the reference path, or one of the planner's index
-// paths. The tests prove each path ran by its counter, so a planner that refuses everything
+// Path is how a query was served (ADR-025 §1): the reference path, one of the planner's index
+// paths, or a count without documents. The tests prove each path ran by its counter, so a planner that refuses everything
 // cannot pass for one that works (PA §B4).
 type Path uint8
 
@@ -16,10 +16,12 @@ const (
 	PathIndex
 	PathIndexMerged
 	PathIndexContains
+	// PathCount is a count of a whole collection or collection group, from its index of names.
+	PathCount
 	numPaths
 )
 
-var pathNames = [numPaths]string{"reference", "index", "index_merged", "index_contains"}
+var pathNames = [numPaths]string{"reference", "index", "index_merged", "index_contains", "count"}
 
 func (p Path) String() string { return pathNames[p] }
 

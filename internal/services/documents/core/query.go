@@ -21,6 +21,11 @@ type Queries interface {
 	// the scope it reads: the collection; the collection group's id, database-wide; or the
 	// database for a kindless scan (ADR-025 §7.3).
 	Scan(ctx context.Context, db DB, r ScanRequest) (ListResult, error)
+	// Count counts the documents of a collection or a collection group, up to a limit, without
+	// reading them, as Scan would return them (count.go). ok is false for what only Scan
+	// answers: a read-write transaction, which keeps what it read, and a few scopes; nothing was
+	// read then.
+	Count(ctx context.Context, db DB, r CountRequest) (n int64, readTime time.Time, ok bool, err error)
 	// IndexCatalog returns a database's declared composite indexes and field overrides.
 	IndexCatalog(ctx context.Context, db DB) (*index.Catalog, error)
 	// BeginIndexRead begins the planner's read of index entries and their documents at the

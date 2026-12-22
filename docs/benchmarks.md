@@ -11,7 +11,7 @@ The Auth, Realtime Database and platform numbers come from one laptop, and the D
 | Auth | Sign-up, password sign-in, token refresh, custom-token sign-in, ID token verification | Phone and other sign-in methods, a large user table, a separate load-generator host, TLS |
 | Realtime Database | Durability under kill, connections, fan-out, writes per second, queries on large nodes, long polling | Security rules (the load runs used open rules), more than 10,000 connections, the ceiling of fan-out, a long soak |
 | Management API and console | Reads, service-account token exchange, login | Writes at scale |
-| Document Database | Durability under kill, commits, 500-write batches, reads, queries with and without a composite index, Listen fan-out to 500 listeners, a 90-minute soak | Security rules (the runs used `documents.dev_open_rules`), a large database, more than 500 listeners, aggregations, a separate load host |
+| Document Database | Durability under kill, commits, 500-write batches, reads, queries with and without a composite index, Listen fan-out to 500 listeners, queries, counts and first snapshots over 100,000 documents, a 90-minute soak | Security rules (the runs used `documents.dev_open_rules`), more than 1,000,000 documents, more than 500 listeners, a separate load host |
 | Storage | Durability under kill, uploads and downloads of 1, 20 and 200 MB at 1, 8 and 32 clients (200 MB at 1 only), a 90-minute soak | Security rules (open rules), 200 MB objects in parallel, a disk of its own, TLS |
 
 ## Machine and software
@@ -230,6 +230,31 @@ What to know:
 - **Batch your writes.** A 500-write batch commits 9,000 to 24,000 documents per second, against 800 for single writes.
 - **Create the composite index your query needs.** Without it the query is about 16 times slower here (209 ms against 13 ms at the median), and it grows with the collection: the reference path reads every document of the collection. With the default `index_enforcement: enforce` such a query is refused with the console link to create the index, as in production.
 - **Fan-out to 500 listeners** of one document adds about 12 ms at the median.
+
+### A collection of 100,000 documents
+
+One client, over gRPC with an admin token, in December 2026 on the same kind of machine. The collection holds 100,000 documents of three integers and a short string, written in batches of 500 in about 5 seconds, and queried right after that, before Postgres has gathered any statistics. A collection group of 10,000 documents lies beside it. The figures are the median of three runs, in milliseconds. After `ANALYZE` they are the same within the noise.
+
+| Request | Median |
+|---|---|
+| Order by a field descending, limit 50 | 9 ms |
+| Range on a field, limit 50 | 7 ms |
+| Equality, 1,000 results | 72 ms |
+| Equality ordered by another field, limit 50, composite index | 6 ms |
+| `count()` of the collection | 34 ms |
+| `count()` of the collection at a `read_time` / in a read-only transaction | 36 ms / 30 ms |
+| `count()` of an equality, 1,000 results | 2 ms |
+| `count()` of a range, 50,000 results | 27 ms |
+| `count()` of the collection in a read-write transaction | 809 ms |
+| `sum()` or `avg()` of a field over the collection | 790 to 836 ms |
+| Read the whole collection | 5.5 s |
+| Listen: first snapshot of the whole collection | 5.1 s |
+
+What to know:
+
+- **A `count()` that index entries answer reads no document**, and costs about 0.3 to 1 µs a document. That is a collection or a collection group without a filter, and a query its indexes answer whole: an equality, an `in`, a range, an `array-contains`, or an `AND` of equalities. It still grows with what it counts: 1,000,000 documents took 0.4 to 0.9 s.
+- **Every other aggregation reads its documents**, at about 8 µs each: `sum()`, `avg()`, a count with `!=`, `not-in`, `array-contains-any` or an `OR` over different fields, and a count of a filtered query at a `read_time` or in a transaction. A count in a read-write transaction reads them too, because the transaction checks them at its commit.
+- **Keep a counter document for a number shown on every page** of a collection of millions.
 
 A noisy-neighbour run with a tool that is not in the repository (one hot project among four, pool of 16) gave the quiet projects a p50 of 5 to 8 ms (baseline 5 ms) while the hot project wrote 1,522 RTDB sets/s or 508 Document Database commits/s, and 18 to 20 ms (p99 270 ms) while it read a 50,000-child RTDB node in a loop (load1 1.9 at start).
 

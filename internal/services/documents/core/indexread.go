@@ -111,13 +111,16 @@ func (r *IndexRead) IndexID(ix index.Index, single bool) (id int64, ok bool) {
 // Scan returns the entries of an index in r, ordered by whole key, and how many stored entries
 // it read: as ScanIndex, in the read's snapshot.
 func (r *IndexRead) Scan(ctx context.Context, ir IndexRange) ([]IndexHit, int, error) {
-	if ir.Index > 0 {
-		i := slices.IndexFunc(r.cat.composites, func(c *composite) bool { return c.id == ir.Index })
-		if i < 0 || !r.cat.composites[i].ready {
-			return nil, 0, errIndexNotReady
-		}
+	if !r.ready(ir.Index) {
+		return nil, 0, errIndexNotReady
 	}
 	return scanEntries(ctx, r.q, r.db, ir)
+}
+
+// ready reports whether an index's entries are whole: a single-field index's, which has no row
+// (a negative id), or a READY composite's.
+func (r *IndexRead) ready(id int64) bool {
+	return id <= 0 || slices.ContainsFunc(r.cat.composites, func(c *composite) bool { return c.id == id && c.ready })
 }
 
 // DocumentsWithin returns the documents of the first of paths, in their order, as far as budget

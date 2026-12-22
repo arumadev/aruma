@@ -95,3 +95,71 @@ LEFT JOIN LATERAL (
 ) x ON true
 WHERE s.project_number = @project_number AND s.database_id = @database_id
 ORDER BY x.name_key;
+
+-- The counts of a query without a filter (core/count.go): a page of a scope's names is counted
+-- from the scope's index alone, with no document read, so that where the visibility map has a
+-- table's pages (after a vacuum) the table is not read either. The rows are therefore matched on
+-- the SHA-256 of the scope alone, and not again on parent and collection_id, which the index does
+-- not hold. last is the page's last name_key, NULL when it is empty: the next page starts past
+-- it. A caller at a read_time counts both tables in one snapshot.
+
+-- name: CountCollection :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = @project_number AND d.database_id = @database_id
+        AND (d.parent_hash, d.name_key) >= (@parent_hash::bytea, @lo::bytea) AND d.parent_hash <= @parent_hash::bytea
+    ORDER BY d.parent_hash, d.name_key
+    LIMIT @row_limit
+) x;
+
+-- name: CountCollectionAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = @project_number AND d.database_id = @database_id
+        AND (d.parent_hash, d.name_key) >= (@parent_hash::bytea, @lo::bytea) AND d.parent_hash <= @parent_hash::bytea
+        AND d.update_time <= @read_time::timestamptz
+    ORDER BY d.parent_hash, d.name_key
+    LIMIT @row_limit
+) x;
+
+-- name: CountCollectionVersionsAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT v.name_key FROM documents.versions v
+    WHERE v.project_number = @project_number AND v.database_id = @database_id
+        AND (v.parent_hash, v.name_key) >= (@parent_hash::bytea, @lo::bytea) AND v.parent_hash <= @parent_hash::bytea
+        AND v.begin_time <= @read_time::timestamptz AND v.end_time > @read_time::timestamptz
+    ORDER BY v.parent_hash, v.name_key
+    LIMIT @row_limit
+) x;
+
+-- name: CountGroup :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = @project_number AND d.database_id = @database_id
+        AND (d.cg_hash, d.name_key) >= (@cg_hash::bytea, @lo::bytea)
+        AND (d.cg_hash, d.name_key) < (@cg_hash::bytea, @hi::bytea)
+    ORDER BY d.cg_hash, d.name_key
+    LIMIT @row_limit
+) x;
+
+-- name: CountGroupAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = @project_number AND d.database_id = @database_id
+        AND (d.cg_hash, d.name_key) >= (@cg_hash::bytea, @lo::bytea)
+        AND (d.cg_hash, d.name_key) < (@cg_hash::bytea, @hi::bytea)
+        AND d.update_time <= @read_time::timestamptz
+    ORDER BY d.cg_hash, d.name_key
+    LIMIT @row_limit
+) x;
+
+-- name: CountGroupVersionsAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT v.name_key FROM documents.versions v
+    WHERE v.project_number = @project_number AND v.database_id = @database_id
+        AND (v.cg_hash, v.name_key) >= (@cg_hash::bytea, @lo::bytea)
+        AND (v.cg_hash, v.name_key) < (@cg_hash::bytea, @hi::bytea)
+        AND v.begin_time <= @read_time::timestamptz AND v.end_time > @read_time::timestamptz
+    ORDER BY v.cg_hash, v.name_key
+    LIMIT @row_limit
+) x;

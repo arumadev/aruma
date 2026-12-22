@@ -30,15 +30,16 @@ type loggedPlan struct {
 }
 
 type planNode struct {
-	Type       string     `json:"Node Type"`
-	Relation   string     `json:"Relation Name"`
-	Index      string     `json:"Index Name"`
-	Rows       float64    `json:"Actual Rows"`
-	Loops      float64    `json:"Actual Loops"`
-	Filtered   float64    `json:"Rows Removed by Filter"`
-	Rechecked  float64    `json:"Rows Removed by Index Recheck"`
-	JoinFilter float64    `json:"Rows Removed by Join Filter"`
-	Plans      []planNode `json:"Plans"`
+	Type        string     `json:"Node Type"`
+	Relation    string     `json:"Relation Name"`
+	Index       string     `json:"Index Name"`
+	Rows        float64    `json:"Actual Rows"`
+	Loops       float64    `json:"Actual Loops"`
+	Filtered    float64    `json:"Rows Removed by Filter"`
+	Rechecked   float64    `json:"Rows Removed by Index Recheck"`
+	JoinFilter  float64    `json:"Rows Removed by Join Filter"`
+	HeapFetches float64    `json:"Heap Fetches"`
+	Plans       []planNode `json:"Plans"`
 }
 
 // read is the rows the plan's scans read, kept or not, and those its joins compared for nothing.

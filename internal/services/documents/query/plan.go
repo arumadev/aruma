@@ -71,6 +71,10 @@ type Scan struct {
 	// Exact are the filters every entry of the range holds: a candidate that does not match one
 	// is a recheck mismatch (recheck.go).
 	Exact []*Filter
+	// Names are the filters on __name__ that Lo and Hi hold; Cursors is whether they hold every
+	// cursor of the query. The runner checks both again, and a count reads neither (count.go).
+	Names   []*Filter
+	Cursors bool
 }
 
 // Part is one field's part of a key: a value's (or, for __name__, a document name's, Value
@@ -373,6 +377,9 @@ func unused(ls []heldLeaf, used []bool, path string) int {
 // descends. A field's range spans its operand's class (value.InRange); a range on __name__ is a
 // name's, and an equality on __name__ the entries of that name.
 func (s *Scan) addRange(l *Filter, name, desc bool) {
+	if name {
+		s.Names = append(s.Names, l)
+	}
 	at := func(after bool) Bound {
 		return Bound{Parts: []Part{{Value: l.Value, Name: name, Desc: desc}}, After: after}
 	}
@@ -424,11 +431,16 @@ func (s *Scan) addCursors(q *Query, tail []Order, rest []index.IndexField) {
 		}
 		return b, true
 	}
+	s.Cursors = true
 	if b, ok := bound(q.Start); ok {
 		s.Lo = append(s.Lo, b)
+	} else if q.Start != nil {
+		s.Cursors = false
 	}
 	if b, ok := bound(q.End); ok {
 		s.Hi = append(s.Hi, b)
+	} else if q.End != nil {
+		s.Cursors = false
 	}
 }
 

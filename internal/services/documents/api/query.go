@@ -166,6 +166,16 @@ func (s *Service) RunAggregationQuery(ctx context.Context, c Call, req *pb.RunAg
 	ctx, cancel := context.WithTimeout(ctx, aggregationTimeout)
 	defer cancel()
 	agg := query.NewAggregator(aggs)
+	if upTo, ok := query.CountsOnly(aggs); ok {
+		n, readTime, ok, err := s.countResults(ctx, a, parent, q, ro, upTo)
+		if err != nil {
+			return err
+		}
+		if ok {
+			agg.AddCount(n)
+			return send(&pb.RunAggregationQueryResponse{Result: agg.ResultProto(), ReadTime: timestamppb.New(readTime)})
+		}
+	}
 	_, readTime, err := s.runQuery(ctx, a, parent, q, ro, true, func(d *query.Doc, _ time.Time, _ int) error {
 		if agg.Add(d) {
 			return errAggregationDone
