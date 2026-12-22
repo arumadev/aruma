@@ -233,11 +233,11 @@ func TestRollingRestartWithStorage(t *testing.T) {
 	t.Logf("the newcomer was ready %v after the old process stopped", took.Round(100*time.Millisecond))
 }
 
-// TestRollingUpgradeFromPreviousRelease: the earlier release (ARUMA_OLD_BIN) does not take the
-// Realtime Database's lock, which this binary added: during a rolling upgrade both processes
-// serve the Realtime Database, and a listener on one does not hear a write on the other. The
-// operations guide therefore says to stop the old release before starting this one. The test
-// pins the behaviour, so the guide stays true.
+// TestRollingUpgradeFromPreviousRelease: from v0.5.0 on, a release takes the Realtime Database's
+// lock, so the new process refuses the Realtime Database until the old one stops, and then serves
+// it. v0.4 does not take the lock: during a rolling upgrade from it both processes serve the
+// Realtime Database, and a listener on one does not hear a write on the other. The changelog
+// therefore says to stop v0.4 before starting a later release, and this pins why.
 func TestRollingUpgradeFromPreviousRelease(t *testing.T) {
 	oldBin := oldBinary(t)
 	old := newDeployment(t, oldBin, "rollup")
@@ -256,8 +256,18 @@ func TestRollingUpgradeFromPreviousRelease(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	na := newAPI(t, nu.base())
 	r := na.do("PUT", rtdbURL(p, "chat/m9", ""), bearer(o.pat), map[string]any{"text": "split"})
+	if version := strings.TrimPrefix(strings.TrimSpace(old.mustRun("", "version")), "v"); !strings.HasPrefix(version, "0.4.") {
+		if r.Status != 503 {
+			t.Fatalf("the new release serves the Realtime Database beside %s: %s", version, r)
+		}
+		old.stop()
+		took := nu.waitReady(30 * time.Second)
+		t.Logf("the new release was ready %v after %s stopped", took.Round(100*time.Millisecond), version)
+		na.must("PUT", rtdbURL(p, "chat/m9", ""), bearer(o.pat), map[string]any{"text": "after"})
+		return
+	}
 	if r.Status == 503 {
-		t.Fatalf("the new release refuses the Realtime Database beside the earlier one: the earlier release takes the lock after all; update the operations guide and this test")
+		t.Fatalf("the new release refuses the Realtime Database beside v0.4, which takes no lock")
 	}
 	time.Sleep(2 * time.Second)
 	if ev.saw("split") {
