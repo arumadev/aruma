@@ -1,6 +1,34 @@
 # Changelog
 
-One section per release, newest first. Each release has an upgrade section when its steps are not obvious. Releases: [v0.5.0](#v050), [v0.4.0](#v040), [v0.4.0-rc.1](#v040-rc1), [v0.3.0](#v030), [v0.2.0](#v020), [v0.1.0](#v010).
+One section per release, newest first. Each release has an upgrade section when its steps are not obvious. Releases: [v0.5.1](#v051), [v0.5.0](#v050), [v0.4.0](#v040), [v0.4.0-rc.1](#v040-rc1), [v0.3.0](#v030), [v0.2.0](#v020), [v0.1.0](#v010).
+
+## v0.5.1
+
+Released 2026-12-22.
+
+A security update of what Aruma is built with. The server's behaviour, its settings and its database
+schema are those of v0.5.0. Every v0.5.0 server should take it.
+
+### Security
+
+- **Go 1.27.5.** `govulncheck` reports six advisories in Go 1.27.4's standard library that `aruma`
+  can reach: GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052,
+  in `net/http`, its HTTP/2 client, `mime/multipart` and `encoding/json/v2`. Four of them reach
+  `arumactl`. The binaries and the Docker image are built with Go 1.27.5, and neither has a
+  reachable advisory any more.
+- **The Go libraries `adminauth` and `adminstorage`** move to `golang.org/x/net` 0.64.0 and
+  `go-jose` 4.1.6 (GO-2026-6810, GO-2026-6812 and GO-2026-6813), which Google's client libraries
+  pull in. The server does not use `go-jose`.
+- **npm packages.** The dashboard, `@aruma/web`, `@aruma/admin-auth` and `@aruma/admin-storage` move
+  past the advisories in `vite`, `cross-spawn`, `websocket-driver`, `parse5`, `minimatch` and
+  `semver`. These build and test the packages; the dashboard ships as static files, without them.
+  `npm audit` finds none in the four.
+
+### Upgrading from v0.5.0
+
+Replace the binary, or the Docker image, and restart. There is no migration. From v0.4.0, follow
+[Upgrading from v0.4.0](#upgrading-from-v040); its steps are the same for v0.5.1, except that
+building from source needs Go 1.27.5.
 
 ## v0.5.0
 
