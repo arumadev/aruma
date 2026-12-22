@@ -397,6 +397,12 @@ export interface DataPage {
   nextPageToken: string;
 }
 
+/** The published rules; etag names this document for the publish that replaces it. */
+export interface DatabaseRules {
+  rules: string;
+  etag: string;
+}
+
 /** A problem in a rules document, at its 1-based line and column. */
 export interface RuleError {
   line: number;

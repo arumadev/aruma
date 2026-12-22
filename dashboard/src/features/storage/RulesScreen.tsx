@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { useSnackbar } from '@/components/ui/Snackbar';
 import { Time } from '@/components/ui/Time';
 import { useProject } from '@/features/project/ProjectContext';
+import { KeptTextBanner, RulesError, useKeptText, type KeptText } from '@/features/rules/conflict';
 import { useErrorText } from '@/lib/errors';
 import { useDocumentTitle } from '@/lib/hooks/useDocumentTitle';
 import { useResource } from '@/lib/hooks/useResource';
@@ -28,6 +29,7 @@ export function RulesScreen() {
   const errorText = useErrorText();
   const { project } = useProject();
   const rules = useResource((signal) => api.getRules(project.projectId, signal), [project.projectId]);
+  const kept = useKeptText(project.projectId, rules, () => api.getRules(project.projectId));
   useDocumentTitle(t('title'));
 
   return (
@@ -39,7 +41,15 @@ export function RulesScreen() {
       ) : !rules.data ? (
         <Skeleton lines={8} />
       ) : (
-        <RulesEditor key={`${rules.data.published}:${rules.data.source}`} saved={rules.data} onSaved={rules.setData} />
+        <RulesEditor
+          key={`${kept.revision}:${rules.data.published}:${rules.data.source}`}
+          saved={rules.data}
+          kept={kept}
+          onSaved={(result) => {
+            kept.keep(null);
+            rules.setData(result);
+          }}
+        />
       )}
     </Card>
   );
@@ -47,9 +57,8 @@ export function RulesScreen() {
 
 type Shown = { text: string; issues: api.RuleIssue[]; checked: boolean };
 
-function RulesEditor({ saved, onSaved }: { saved: api.PublishedRules; onSaved: (rules: api.PublishedRules) => void }) {
+function RulesEditor({ saved, kept, onSaved }: { saved: api.PublishedRules; kept: KeptText; onSaved: (rules: api.PublishedRules) => void }) {
   const t = useTranslations('storage.rules');
-  const errorText = useErrorText();
   const notify = useSnackbar();
   const { project } = useProject();
   const editable = project.state === 'ACTIVE';
@@ -90,7 +99,7 @@ function RulesEditor({ saved, onSaved }: { saved: api.PublishedRules; onSaved: (
     setPending('publish');
     setError(null);
     try {
-      const result = await api.publishRules(project.projectId, text);
+      const result = await api.publishRules(project.projectId, text, saved);
       notify(t('published'));
       onSaved(result);
     } catch (err) {
@@ -160,7 +169,8 @@ function RulesEditor({ saved, onSaved }: { saved: api.PublishedRules; onSaved: (
         </Banner>
       )}
       {shown?.checked && shown.text === text && current.length === 0 && <Banner tone="info">{t('validBody')}</Banner>}
-      {Boolean(error) && <Banner tone="error">{errorText.message(error)}</Banner>}
+      <RulesError error={error} onLoadCurrent={() => kept.loadCurrent(text)} />
+      <KeptTextBanner kept={kept} text={text} edited={text !== initial} onSwitch={setText} />
       <AriaTextField value={text} onChange={setText} isReadOnly={!editable} isInvalid={errors.length > 0} className={styles.field}>
         <Label className={styles.label}>{t('editor')}</Label>
         <div className={styles.editor} dir="ltr">

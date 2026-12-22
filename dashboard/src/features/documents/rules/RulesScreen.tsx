@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { useSnackbar } from '@/components/ui/Snackbar';
 import { Time } from '@/components/ui/Time';
 import { useProject } from '@/features/project/ProjectContext';
+import { KeptTextBanner, RulesError, useKeptText, type KeptText } from '@/features/rules/conflict';
 import { useErrorText } from '@/lib/errors';
 import { useDocumentTitle } from '@/lib/hooks/useDocumentTitle';
 import { useResource } from '@/lib/hooks/useResource';
@@ -33,6 +34,11 @@ export function RulesScreen() {
   const { project } = useProject();
   const rules = useResource((signal) => api.getRules(project.projectId, signal), [project.projectId]);
   const history = useResource((signal) => api.listRulesets(project.projectId, { pageSize: 30 }, signal), [project.projectId]);
+  const kept = useKeptText(project.projectId, rules, async () => {
+    const current = await api.getRules(project.projectId);
+    history.reload();
+    return current;
+  });
   useDocumentTitle(t('title'));
 
   return (
@@ -45,10 +51,12 @@ export function RulesScreen() {
         <Skeleton lines={8} />
       ) : (
         <RulesEditor
-          key={`${rules.data.published}:${rules.data.rulesetName ?? ''}:${rules.data.source}`}
+          key={`${kept.revision}:${rules.data.published}:${rules.data.rulesetName ?? ''}:${rules.data.source}`}
           saved={rules.data}
+          kept={kept}
           versions={history.data?.rulesets ?? []}
           onPublished={(result) => {
+            kept.keep(null);
             rules.setData(result);
             history.reload();
           }}
@@ -60,9 +68,15 @@ export function RulesScreen() {
 
 type Checked = { text: string; issues: api.RuleIssue[] };
 
-function RulesEditor({ saved, versions, onPublished }: { saved: api.PublishedRules; versions: api.RulesetEntry[]; onPublished: (rules: api.PublishedRules) => void }) {
+interface EditorProps {
+  saved: api.PublishedRules;
+  kept: KeptText;
+  versions: api.RulesetEntry[];
+  onPublished: (rules: api.PublishedRules) => void;
+}
+
+function RulesEditor({ saved, kept, versions, onPublished }: EditorProps) {
   const t = useTranslations('documents.rules');
-  const errorText = useErrorText();
   const notify = useSnackbar();
   const { project } = useProject();
   const editable = project.state === 'ACTIVE';
@@ -105,7 +119,7 @@ function RulesEditor({ saved, versions, onPublished }: { saved: api.PublishedRul
     setPending(true);
     setError(null);
     try {
-      const result = await api.publishRules(project.projectId, text);
+      const result = await api.publishRules(project.projectId, text, saved);
       notify(t('publishedToast'));
       onPublished(result);
     } catch (err) {
@@ -221,7 +235,16 @@ function RulesEditor({ saved, versions, onPublished }: { saved: api.PublishedRul
             </ul>
           </Banner>
         )}
-        {Boolean(error) && <Banner tone="error">{errorText.message(error)}</Banner>}
+        <RulesError error={error} onLoadCurrent={() => kept.loadCurrent(text)} />
+        <KeptTextBanner
+          kept={kept}
+          text={text}
+          edited={dirty}
+          onSwitch={(aside) => {
+            setText(aside);
+            setViewing(null);
+          }}
+        />
         <AriaTextField
           value={text}
           onChange={(v) => {

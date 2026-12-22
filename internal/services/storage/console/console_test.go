@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -73,34 +72,6 @@ func (credentials) VerifyServiceToken(context.Context, string) (*authn.Principal
 	return nil, apierr.New(apierr.Unauthenticated, "Unknown token.")
 }
 
-// rulesStub is tenancy's rulesets and releases, with GetRuleset kept in memory until S5-A
-// writes tenancy's (it panics on main): the rest is tenancy's own.
-type rulesStub struct {
-	*tcore.Service
-	mu    sync.Mutex
-	saved map[string]tcore.Ruleset
-}
-
-func (s *rulesStub) CreateRuleset(ctx context.Context, p *authn.Principal, project string, svc rules.Service, files []rules.File) (tcore.Ruleset, rules.Issues, error) {
-	rs, issues, err := s.Service.CreateRuleset(ctx, p, project, svc, files)
-	if err == nil {
-		s.mu.Lock()
-		s.saved[rs.Name] = rs
-		s.mu.Unlock()
-	}
-	return rs, issues, err
-}
-
-func (s *rulesStub) GetRuleset(_ context.Context, _ *authn.Principal, _, name string) (tcore.Ruleset, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rs, ok := s.saved[name]
-	if !ok {
-		return tcore.Ruleset{}, apierr.New(apierr.NotFound, "Requested entity was not found.")
-	}
-	return rs, nil
-}
-
 type route struct{ method, pattern string }
 
 type env struct {
@@ -116,19 +87,12 @@ type env struct {
 	failAudit bool
 }
 
-// envConfig is how a test tunes its bed: the limits, and whether the rules go to tenancy itself
-// rather than rulesStub.
-type envConfig struct {
-	limits       func(*core.Limits)
-	tenancyRules bool
-}
+// envConfig is how a test tunes its bed.
+type envConfig struct{ limits func(*core.Limits) }
 
 type envOption func(*envConfig)
 
 func withLimits(f func(*core.Limits)) envOption { return func(c *envConfig) { c.limits = f } }
-
-// withTenancyRules gives the routes tenancy's rulesets and releases as app wires them.
-func withTenancyRules() envOption { return func(c *envConfig) { c.tenancyRules = true } }
 
 func newEnv(t *testing.T, enabled bool, opts ...envOption) *env {
 	t.Helper()
@@ -209,11 +173,7 @@ func newEnv(t *testing.T, enabled bool, opts ...envOption) *env {
 	if enabled {
 		svc = e.svc
 	}
-	var rs Rules = &rulesStub{Service: ten, saved: map[string]tcore.Ruleset{}}
-	if cfg.tenancyRules {
-		rs = ten
-	}
-	Routes(svc, Options{PublicURL: publicURL, ProjectDomain: domain, Audit: audit, Rules: rs})(m)
+	Routes(svc, Options{PublicURL: publicURL, ProjectDomain: domain, Audit: audit, Rules: ten})(m)
 	e.h = http.NewCrossOriginProtection().Handler(r)
 	return e
 }

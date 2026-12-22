@@ -98,6 +98,7 @@ export interface PublishedRules {
   /** False while nothing was ever published (the locked default runs). */
   published: boolean;
   source: string;
+  /** The ruleset published, which the next publish names; empty or absent before the first. */
   rulesetName?: string;
   updateTime?: string;
   /** The warnings of a source just published. */
@@ -227,7 +228,9 @@ export const recursiveDeleteStep = (p: string, path: string) =>
 
 export const getRules = (p: string, signal?: AbortSignal) => request<PublishedRules>(`${docs(p)}/rules`, { signal });
 
-export const publishRules = (p: string, source: string) => request<PublishedRules>(`${docs(p)}/rules`, { method: 'PUT', body: { source } });
+/** Publishes a source edited from `replaces`; ABORTED when other rules have been published since. */
+export const publishRules = (p: string, source: string, replaces: PublishedRules) =>
+  request<PublishedRules>(`${docs(p)}/rules`, { method: 'PUT', body: { source, rulesetName: replaces.rulesetName ?? '' } });
 
 export const validateRules = (p: string, source: string, signal?: AbortSignal) =>
   request<RulesValidation>(`${docs(p)}/rules:validate`, { method: 'POST', body: { source }, signal });

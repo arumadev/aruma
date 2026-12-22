@@ -175,7 +175,7 @@ describe('RulesScreen', () => {
   it('shows a refused save at its line, then publishes the fix', async () => {
     let saved = locked;
     const fetchMock = stubApi({
-      [`GET ${BASE}/rules`]: () => json(200, { rules: saved }),
+      [`GET ${BASE}/rules`]: () => json(200, { rules: saved, etag: 'e1' }),
       [`PUT ${BASE}/rules`]: (init) => {
         const { rules } = JSON.parse(String(init.body)) as { rules: string };
         if (rules.includes('auth.uid ==')) {
@@ -192,7 +192,7 @@ describe('RulesScreen', () => {
           });
         }
         saved = rules;
-        return json(200, { rules });
+        return json(200, { rules, etag: 'e2' });
       },
     });
     renderInProject(<RulesScreen />);
@@ -217,7 +217,7 @@ describe('RulesScreen', () => {
   });
 
   it('warns while the rules open the database to everyone', async () => {
-    stubApi({ [`GET ${BASE}/rules`]: () => json(200, { rules: locked }) });
+    stubApi({ [`GET ${BASE}/rules`]: () => json(200, { rules: locked, etag: 'e1' }) });
     renderInProject(<RulesScreen />);
     await screen.findByLabelText('القواعد (JSON)');
     expect(screen.queryByText('بياناتك متاحة للجميع')).not.toBeInTheDocument();

@@ -124,7 +124,7 @@ describe('RulesScreen', () => {
     await userEvent.type(editor, 'x\n  bad');
     await userEvent.click(screen.getByRole('button', { name: 'نشر' }));
     await screen.findByText('في القواعد خطأ');
-    expect(callsTo(fetchMock.mock.calls, 'PUT', `${BASE}/rules`)[0]?.body).toEqual({ source: 'x\n  bad' });
+    expect(callsTo(fetchMock.mock.calls, 'PUT', `${BASE}/rules`)[0]?.body).toEqual({ source: 'x\n  bad', rulesetName: '' });
     expect(container.querySelector('[data-line="2"]')).toHaveAttribute('data-issue', 'error');
     expect(container.querySelector('[data-line="1"]')).not.toHaveAttribute('data-issue');
     await userEvent.click(screen.getByRole('button', { name: 'السطر 2، العمود 3:' }));

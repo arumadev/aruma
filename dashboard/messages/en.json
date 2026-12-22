@@ -458,6 +458,13 @@
     "confirmHint": "Type <id></id> to confirm.",
     "deleted": "Project deleted. You can restore it from the banner above."
   },
+  "rulesConflict": {
+    "loadCurrent": "Load the current rules",
+    "notPublished": "Your text was not published and is still in the editor.",
+    "keptTitle": "Your unpublished text is kept",
+    "keptBody": "It stays here until you leave this page.",
+    "switch": "Switch to it"
+  },
   "audit": {
     "title": "Audit log",
     "subtitle": "Changes made from this dashboard, the CLI and the Management API, newest first. What apps and the Admin SDKs change in users, data and files is not listed.",

@@ -61,7 +61,7 @@ firebase deploy --only firestore:rules --project chat-app
 | Cloud Storage | project > Cloud Storage > Rules | Templates (Locked, Per-user folders, Any signed-in user), **Check**, **Publish**, **Discard changes** |
 | Firestore | project > Document Database > Rules | Checks as you type, a version history, **Publish**, **Discard**, and a Rules Playground |
 
-The dashboard warns you when the rules you are about to publish give anyone access.
+The dashboard warns you when the rules you are about to publish give anyone access. It refuses to publish over rules someone else published after you opened the page: your text stays, and "Load the current rules" shows theirs while keeping yours. The other ways of publishing always replace what is published.
 
 ### With the management API
 

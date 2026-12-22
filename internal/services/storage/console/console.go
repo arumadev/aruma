@@ -29,12 +29,13 @@ import (
 // implements it.
 type Rules interface {
 	// CompileRules compiles a source under the configured limits, in a turn of the process's
-	// compilations, as every compilation is (CreateRuleset's included).
+	// compilations, as every compilation is (PublishRules's included).
 	CompileRules(ctx context.Context, svc rules.Service, f rules.File) (*rules.Ruleset, rules.Issues, error)
-	CreateRuleset(ctx context.Context, p *authn.Principal, project string, svc rules.Service, files []rules.File) (tcore.Ruleset, rules.Issues, error)
 	GetRuleset(ctx context.Context, p *authn.Principal, project, name string) (tcore.Ruleset, error)
 	GetRelease(ctx context.Context, p *authn.Principal, project, release string) (tcore.Release, error)
-	PublishRelease(ctx context.Context, p *authn.Principal, project, release, ruleset string) (tcore.Release, error)
+	// PublishRules saves a source and publishes it as release; ABORTED when replaces names
+	// another ruleset than the published one.
+	PublishRules(ctx context.Context, p *authn.Principal, project, release string, svc rules.Service, f rules.File, replaces *string) (tcore.Release, rules.Issues, error)
 }
 
 // Options configure the routes.

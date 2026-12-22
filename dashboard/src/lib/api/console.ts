@@ -10,6 +10,7 @@ import type {
   AuthUser,
   AuthUserUpdate,
   DatabaseInfo,
+  DatabaseRules,
   DataPage,
   EmailTemplate,
   EmailTemplateType,
@@ -203,6 +204,7 @@ export const updateData = (p: string, path: string, value: Record<string, JsonVa
 export const deleteData = (p: string, path: string) => requestEmpty(`${database(p)}/data`, { method: 'DELETE', query: { path } });
 export const exportData = (p: string, path: string) =>
   downloadFile(`${database(p)}/data:export`, { query: { path }, fallbackName: 'export.json' });
-export const getRules = (p: string, signal?: AbortSignal) => request<{ rules: string }>(`${database(p)}/rules`, { signal });
-/** Saves the rules once they load; otherwise fails with their errors (see ruleErrors). */
-export const saveRules = (p: string, rules: string) => request<{ rules: string }>(`${database(p)}/rules`, { method: 'PUT', body: { rules } });
+export const getRules = (p: string, signal?: AbortSignal) => request<DatabaseRules>(`${database(p)}/rules`, { signal });
+/** Saves the rules once they load; otherwise fails with their errors (see ruleErrors), or with ABORTED when etag's are no longer the published ones. */
+export const saveRules = (p: string, rules: string, etag: string) =>
+  request<DatabaseRules>(`${database(p)}/rules`, { method: 'PUT', body: { rules, etag } });

@@ -9,8 +9,9 @@ import { Card } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useSnackbar } from '@/components/ui/Snackbar';
 import { useProject } from '@/features/project/ProjectContext';
+import { KeptTextBanner, RulesError, useKeptText, type KeptText } from '@/features/rules/conflict';
 import * as api from '@/lib/api/console';
-import type { RuleError } from '@/lib/api/types';
+import type { DatabaseRules, RuleError } from '@/lib/api/types';
 import { useErrorText } from '@/lib/errors';
 import { useDocumentTitle } from '@/lib/hooks/useDocumentTitle';
 import { useResource } from '@/lib/hooks/useResource';
@@ -24,6 +25,7 @@ export function RulesScreen() {
   const errorText = useErrorText();
   const { project } = useProject();
   const rules = useResource((signal) => api.getRules(project.projectId, signal), [project.projectId]);
+  const kept = useKeptText(project.projectId, rules, () => api.getRules(project.projectId));
   useDocumentTitle(t('title'));
 
   return (
@@ -35,15 +37,22 @@ export function RulesScreen() {
       ) : !rules.data ? (
         <Skeleton lines={8} />
       ) : (
-        <RulesEditor key={rules.data.rules} saved={rules.data.rules} onSaved={(doc) => rules.setData({ rules: doc })} />
+        <RulesEditor
+          key={`${kept.revision}:${rules.data.rules}`}
+          saved={rules.data}
+          kept={kept}
+          onSaved={(result) => {
+            kept.keep(null);
+            rules.setData(result);
+          }}
+        />
       )}
     </Card>
   );
 }
 
-function RulesEditor({ saved, onSaved }: { saved: string; onSaved: (doc: string) => void }) {
+function RulesEditor({ saved: { rules: saved, etag }, kept, onSaved }: { saved: DatabaseRules; kept: KeptText; onSaved: (rules: DatabaseRules) => void }) {
   const t = useTranslations('database.rules');
-  const errorText = useErrorText();
   const notify = useSnackbar();
   const { project } = useProject();
   const editable = project.state === 'ACTIVE';
@@ -65,10 +74,10 @@ function RulesEditor({ saved, onSaved }: { saved: string; onSaved: (doc: string)
     setPending(true);
     setError(null);
     try {
-      const result = await api.saveRules(project.projectId, text);
+      const result = await api.saveRules(project.projectId, text, etag);
       setErrors(null);
       notify(t('published'));
-      onSaved(result.rules);
+      onSaved(result);
     } catch (err) {
       const list = ruleErrors(err);
       if (list.length > 0) {
@@ -122,7 +131,8 @@ function RulesEditor({ saved, onSaved }: { saved: string; onSaved: (doc: string)
           </ul>
         </Banner>
       )}
-      {Boolean(error) && <Banner tone="error">{errorText.message(error)}</Banner>}
+      <RulesError error={error} onLoadCurrent={() => kept.loadCurrent(text)} />
+      <KeptTextBanner kept={kept} text={text} edited={changed} onSwitch={setText} />
       <AriaTextField value={text} onChange={setText} isReadOnly={!editable} isInvalid={shown.length > 0} className={styles.field}>
         <Label className={styles.label}>{t('editor')}</Label>
         <div className={styles.editor} dir="ltr">

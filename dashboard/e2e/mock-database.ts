@@ -86,6 +86,9 @@ function lineColumn(text: string, offset: number): { line: number; column: numbe
   return { line: before.length, column: (before.at(-1)?.length ?? 0) + 1 };
 }
 
+/** Names a rules document, as the server's hash does. */
+const etagOf = (rules: string) => `${rules.length}:${rules}`;
+
 /** A stand-in for rules.Parse: JSON errors, and expressions that end in an operator. */
 function checkRules(text: string): RuleError[] {
   const stripped = text.replace(/\/\/.*$/gm, '');
@@ -134,7 +137,7 @@ export class MockDatabase {
       });
     }
     if (kind === 'rules') {
-      if (method === 'GET') return ok({ rules: s.rules });
+      if (method === 'GET') return ok({ rules: s.rules, etag: etagOf(s.rules) });
       const rules = String(body.rules ?? '');
       const errors = checkRules(rules);
       if (errors.length > 0) {
@@ -144,8 +147,9 @@ export class MockDatabase {
           { '@type': 'type.aruma.dev/rtdb.RulesErrors', errors },
         ]);
       }
+      if (body.etag !== undefined && body.etag !== etagOf(s.rules)) return fail(409, 'ABORTED', 'The rules were published again since they were read. Read them again and retry.');
       s.rules = rules;
-      return ok({ rules });
+      return ok({ rules, etag: etagOf(rules) });
     }
     const keys = keysOf(q.get('path') ?? '/');
     if (kind === 'data:export') {

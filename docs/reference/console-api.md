@@ -16,7 +16,7 @@ The private JSON API behind the dashboard. It is not a public contract: it chang
   - **Session.** The cookie `__Host-aruma_session` (`aruma_session` on plain-http non-loopback hosts) is set by setup, login and signup. Every request that changes state must send `X-Aruma-CSRF: <csrfToken>`. The token comes from the login, setup and signup responses and from `GET /me`. Cross-origin browser writes are refused.
   - **Bearer.** `Authorization: Bearer aruma_pat_…` uses a personal CLI token. It needs no CSRF header. Routes marked *session only* refuse it.
 - **Pagination:** `pageSize` (default 100, max 1000) and `pageToken`. Responses carry `nextPageToken`, which is empty on the last page. `showDeleted=true` includes soft-deleted items.
-- **Concurrency:** resources carry an `etag`. Send it back on `PATCH` to reject stale writes with `ABORTED` (409). Omitted, the write is unconditional.
+- **Concurrency:** resources carry an `etag`. Send it back on `PATCH` to reject stale writes with `ABORTED` (409). Omitted, the write is unconditional. The three rules editors work the same way: `PUT …/storage/rules` and `PUT …/documents/rules` take the `rulesetName` their `GET` answered with (`""` while nothing is published), and `PUT …/database/rules` its `etag`. When other rules have been published since, nothing is saved or published. The CLI, `firebase deploy` and the REST and Management APIs name none, so they always publish.
 - **Times:** RFC 3339 UTC. Project numbers are strings.
 
 ## Bootstrap and authentication
@@ -204,8 +204,8 @@ Every path below starts with `/projects/{project}/database`. Session or CLI toke
 | PUT | `/data?path=` | `{value}` → 204. `set()`: replaces the node; `value` is in the SDKs' export format (`.priority`, `.value`, `{".sv": "timestamp"}`); `null` deletes |
 | PATCH | `/data?path=` | `{value: {"<relative/path>": value, …}}` → 204. `update()`: the children are written at once |
 | DELETE | `/data?path=` | → 204. Removes the node and everything below it |
-| GET | `/rules` | → `{rules}`: the document as stored, comments included |
-| PUT | `/rules` | `{rules}` → `{rules}`. Saved as written once it loads, the way `PUT /.settings/rules.json` saves it. Otherwise `INVALID_ARGUMENT` with a `BadRequest` violation on `rules` and a detail `{"@type": "type.aruma.dev/rtdb.RulesErrors", errors: [{line, column, path?, message}]}` listing every error at its 1-based line and column (characters), and `path` naming the rule (`rules/users/$uid/.write`) |
+| GET | `/rules` | → `{rules, etag}`: the document as stored, comments included |
+| PUT | `/rules` | `{rules, etag?}` → `{rules, etag}`. Saved as written once it loads, the way `PUT /.settings/rules.json` saves it. Otherwise `INVALID_ARGUMENT` with a `BadRequest` violation on `rules` and a detail `{"@type": "type.aruma.dev/rtdb.RulesErrors", errors: [{line, column, path?, message}]}` listing every error at its 1-based line and column (characters), and `path` naming the rule (`rules/users/$uid/.write`) |
 
 - `path` is `/`-separated from the root (`/`, `/users/amal`); keys may not be empty or hold `. # $ [ ] /` or control characters, at most 768 bytes in all and 32 deep.
 - `Child` = `{key, value}` for a leaf (`truncated: true` when a string over 1000 bytes is cut; read the child's own path for all of it), or `{key, hasChildren: true}`.
