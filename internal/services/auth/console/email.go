@@ -73,6 +73,10 @@ func (h *handlers) setMailTemplate(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
+	if err := h.audit(r, p, "auth.template.update", t.Kind+"/"+t.Language, nil); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, toMailTemplateJSON(t))
 }
 
@@ -86,6 +90,10 @@ func (h *handlers) resetMailTemplate(w http.ResponseWriter, r *http.Request) {
 	t, err := h.svc.ResetMailTemplate(r.Context(), p, r.PathValue("type"), r.PathValue("language"))
 	if err != nil {
 		h.failAuth(w, r, err)
+		return
+	}
+	if err := h.audit(r, p, "auth.template.reset", t.Kind+"/"+t.Language, nil); err != nil {
+		h.m.Fail(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, toMailTemplateJSON(t))
@@ -156,6 +164,12 @@ func (h *handlers) updateSMTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.failAuth(w, r, err)
 		return
+	}
+	if fields := fieldsSet(in, "passwordSet"); len(fields) > 0 {
+		if err := h.audit(r, p, "auth.smtp.update", "smtp", map[string]any{"fields": fields}); err != nil {
+			h.m.Fail(w, r, err)
+			return
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, toSMTPJSON(s))
 }
@@ -235,6 +249,10 @@ func (h *handlers) clearMailbox(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
+	if err := h.audit(r, p, "auth.mailbox.clear", "mailbox", nil); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -256,6 +274,10 @@ func (h *handlers) sendPasswordReset(w http.ResponseWriter, r *http.Request) {
 	link, err := h.svc.SendPasswordResetEmail(r.Context(), p, r.PathValue("uid"), in.Language)
 	if err != nil {
 		h.failAuth(w, r, err)
+		return
+	}
+	if err := h.audit(r, p, "auth.user.password_reset", r.PathValue("uid"), nil); err != nil {
+		h.m.Fail(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"link": link})

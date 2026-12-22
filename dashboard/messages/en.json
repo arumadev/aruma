@@ -460,7 +460,7 @@
   },
   "audit": {
     "title": "Audit log",
-    "subtitle": "Every change to the project, newest first.",
+    "subtitle": "Changes made from this dashboard, the CLI and the Management API, newest first. What apps and the Admin SDKs change in users, data and files is not listed.",
     "filter": "Action",
     "allActions": "All actions",
     "time": "Time",
@@ -508,6 +508,98 @@
         "key": {
           "create": "Service account key generated",
           "delete": "Service account key deleted"
+        }
+      },
+      "rules": {
+        "ruleset": {
+          "create": "Ruleset saved",
+          "delete": "Ruleset deleted"
+        },
+        "release": {
+          "publish": "Rules published"
+        }
+      },
+      "auth": {
+        "user": {
+          "create": "User created",
+          "update": "User edited",
+          "disable": "User disabled",
+          "enable": "User enabled",
+          "delete": "User deleted",
+          "claims": {
+            "update": "User custom claims changed"
+          },
+          "revoke_sessions": "User signed out of every device",
+          "password_reset": "Password reset link created"
+        },
+        "config": {
+          "update": "Sign-in settings changed"
+        },
+        "provider": {
+          "update": "Identity provider changed"
+        },
+        "template": {
+          "update": "Email template edited",
+          "reset": "Email template restored to default"
+        },
+        "smtp": {
+          "update": "SMTP settings changed"
+        },
+        "mailbox": {
+          "clear": "Development mailbox emptied"
+        },
+        "signing_key": {
+          "rotate": "Signing key rotated",
+          "rotate_emergency": "Signing key rotated (emergency)"
+        }
+      },
+      "rtdb": {
+        "data": {
+          "set": "Realtime Database data written",
+          "update": "Realtime Database data updated",
+          "delete": "Realtime Database data deleted"
+        },
+        "rules": {
+          "publish": "Realtime Database rules published"
+        }
+      },
+      "documents": {
+        "document": {
+          "create": "Document created",
+          "update": "Document edited",
+          "delete": "Document deleted"
+        },
+        "recursive_delete": "Documents deleted recursively",
+        "index": {
+          "create": "Composite index created",
+          "delete": "Composite index deleted"
+        },
+        "field": {
+          "update": "Index exemption saved",
+          "clear": "Index exemption deleted"
+        },
+        "ttl": {
+          "update": "TTL policy created",
+          "clear": "TTL policy deleted"
+        }
+      },
+      "storage": {
+        "upload": {
+          "issue": "File upload started"
+        },
+        "object": {
+          "upload": "File uploaded",
+          "update": "File metadata edited",
+          "delete": "File deleted",
+          "token": {
+            "create": "Download link created",
+            "delete": "Download link revoked"
+          }
+        },
+        "bucket": {
+          "cors": {
+            "update": "CORS rules changed"
+          }
         }
       }
     }

@@ -224,8 +224,8 @@ func New(cfg *config.Config, logger *slog.Logger, version string, pool *pgxpool.
 	consoleAPI := console.New(svc, auth, logger, console.Options{
 		Version: version, SecureCookies: cfg.SecureCookies(),
 		Mounts: []func(*consolemount.Mount){
-			authconsole.Routes(authSvc, authLimits(cfg)),
-			rtdbconsole.Routes(rtdbSvc, rtdbconsole.Options{DatabaseURL: svc.DatabaseURL, DevOpenRules: cfg.RTDB.DevOpenRules}),
+			authconsole.Routes(authSvc, authconsole.Options{Limits: authLimits(cfg), Audit: svc.Audit}),
+			rtdbconsole.Routes(rtdbSvc, rtdbconsole.Options{DatabaseURL: svc.DatabaseURL, DevOpenRules: cfg.RTDB.DevOpenRules, Audit: svc.Audit}),
 			storageconsole.Routes(storageSvc, storageconsole.Options{
 				PublicURL: publicURL, ProjectDomain: cfg.ProjectDomain, Rules: svc, Audit: svc.Audit,
 			}),

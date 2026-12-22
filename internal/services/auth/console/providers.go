@@ -102,5 +102,11 @@ func (h *handlers) updateAuthProvider(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
+	if fields := fieldsSet(in); len(fields) > 0 {
+		if err := h.audit(r, p, "auth.provider.update", c.ProviderID, map[string]any{"fields": fields}); err != nil {
+			h.m.Fail(w, r, err)
+			return
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, providerJSON(c))
 }

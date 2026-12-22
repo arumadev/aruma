@@ -5,10 +5,11 @@
 //
 // Reads come from the stored rows a page at a time (core.Service.Shallow), so a large node is
 // never loaded whole. Writes go through a session and the database's writer like an SDK's, so
-// listeners see them at once.
+// listeners see them at once. Every write is recorded in the project's audit log.
 package console
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -29,6 +30,8 @@ type Options struct {
 	DatabaseURL func(projectID string) string
 	// DevOpenRules is rtdb.dev_open_rules: clients on the server's machine bypass the rules.
 	DevOpenRules bool
+	// Audit records the changes made here in the project's audit log.
+	Audit func(ctx context.Context, p *authn.Principal, project int64, action, target string, details map[string]any) error
 }
 
 // Routes returns the mount that registers the Realtime Database screens' routes with the
@@ -64,6 +67,16 @@ func (h *handlers) target(r *http.Request) (core.Target, error) {
 		return core.Target{}, errDisabled
 	}
 	return core.Target{Name: p.ID + core.DatabaseSuffix, ProjectID: p.ID, Project: p.Number}, nil
+}
+
+// audit records a change that took effect: its path, never the data. When the log cannot record
+// it, the change stands and the caller learns of it.
+func (h *handlers) audit(r *http.Request, t core.Target, action, target string, details map[string]any) error {
+	ctx := context.WithoutCancel(r.Context())
+	if err := h.opts.Audit(ctx, authn.FromContext(ctx), t.Project, action, target, details); err != nil {
+		return apierr.Wrap(err, apierr.Internal, "The change was made, but the audit log did not record it.")
+	}
+	return nil
 }
 
 // rtdbError renders a Realtime Database error as google.rpc.Status, keeping its message,

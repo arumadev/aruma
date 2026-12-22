@@ -64,6 +64,8 @@ The private JSON API behind the dashboard. It is not a public contract: it chang
 
 `Project` = `{name, projectId, projectNumber, displayName, state: "ACTIVE"|"DELETED", etag, authDomain, storageBucket, createTime, updateTime, deleteTime?, expireTime?}`.
 
+The audit log holds every change to the project made through this API: the project itself, its apps, keys, service accounts and rules, Auth (`auth.*`), the Realtime Database (`rtdb.*`), the Document Database (`documents.*`) and Storage (`storage.*`). `target` names what changed (a uid, a data path, a setting) and `details` at most the names of the fields or paths, never a password, secret, claim or stored value. The Management API's changes to projects, apps, keys, service accounts and rules are in it too. What apps, the Admin SDKs and the public Auth, database and Storage APIs change (users, data, files, indexes, the rules of `PUT /.settings/rules.json`) is not.
+
 Project ids are 6–30 characters of `a-z0-9-`. They start with a letter, don't end with `-`, never change, and are never reused.
 
 ## Apps and config files

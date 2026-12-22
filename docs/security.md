@@ -118,7 +118,7 @@ v0.1 was reviewed in three passes: the platform and console, the Auth service as
 - High: memory growth from an unbounded metrics label chosen by the client, and unbounded memory for failed-login emails of any length.
 - Medium: CLI tokens survived a password change; the per-email login delay could be bypassed with concurrent attempts; backups dropped the `sslmode` setting and weakened TLS.
 - Low: service-account token endpoint revealed account state before checking the signature; service tokens outlived their deleted key; password change had no attempt limit; backup files were created world-readable; CLI config file permissions; IPv6 rate limits were per address instead of per /64; one deletion edge case.
-- Informational, accepted: the audit log does not cover sign-in or denials; no cap on resources an owner can create (a self-hosted instance with known owners); `/status` shows the version.
+- Informational, accepted: the audit log does not cover sign-in, denials, or what the Admin SDKs and the public APIs change; no cap on resources an owner can create (a self-hosted instance with known owners); `/status` shows the version.
 
 **Auth service (3 high, 3 medium, 9 low, 9 informational).**
 

@@ -40,9 +40,17 @@ var testProjects = projects{"chat-app": 482915736204, "other-app": 582915736204}
 // the console's authentication would.
 var owners = map[string][]string{"amal": {"chat-app"}, "badr": {"other-app"}}
 
+type auditFunc = func(ctx context.Context, p *authn.Principal, project int64, action, target string, details map[string]any) error
+
 // mount stands in for the console API: it routes, resolves {project} for the caller as the
 // ownership gate does (NOT_FOUND for anything not owned), and writes errors.
 func mount(t *testing.T, svc *core.Service) http.Handler {
+	t.Helper()
+	return mountAudit(t, svc, func(context.Context, *authn.Principal, int64, string, string, map[string]any) error { return nil })
+}
+
+// mountAudit is mount with the audit log given.
+func mountAudit(t *testing.T, svc *core.Service, audit auditFunc) http.Handler {
 	t.Helper()
 	mux := http.NewServeMux()
 	m := &consolemount.Mount{
@@ -63,7 +71,7 @@ func mount(t *testing.T, svc *core.Service) http.Handler {
 		},
 		Fail: func(w http.ResponseWriter, r *http.Request, err error) { httpx.WriteError(w, r, discard, err) },
 	}
-	Routes(svc, Options{DatabaseURL: func(id string) string { return "https://" + id + "-default-rtdb.rtdb.aruma.test" }})(m)
+	Routes(svc, Options{Audit: audit, DatabaseURL: func(id string) string { return "https://" + id + "-default-rtdb.rtdb.aruma.test" }})(m)
 	return mux
 }
 

@@ -22,7 +22,7 @@ import styles from './AuditScreen.module.css';
 const PAGE_SIZE = 50;
 const ALL = 'all';
 
-// Every action the server records (internal/tenancy/core).
+// Every action the server records; internal/archtest compares this list with the Go code.
 export const AUDIT_ACTIONS = [
   'project.create',
   'project.update',
@@ -43,6 +43,46 @@ export const AUDIT_ACTIONS = [
   'serviceaccount.delete',
   'serviceaccount.key.create',
   'serviceaccount.key.delete',
+  'rules.ruleset.create',
+  'rules.ruleset.delete',
+  'rules.release.publish',
+  'auth.user.create',
+  'auth.user.update',
+  'auth.user.disable',
+  'auth.user.enable',
+  'auth.user.delete',
+  'auth.user.claims.update',
+  'auth.user.revoke_sessions',
+  'auth.user.password_reset',
+  'auth.config.update',
+  'auth.provider.update',
+  'auth.template.update',
+  'auth.template.reset',
+  'auth.smtp.update',
+  'auth.mailbox.clear',
+  'auth.signing_key.rotate',
+  'auth.signing_key.rotate_emergency',
+  'rtdb.data.set',
+  'rtdb.data.update',
+  'rtdb.data.delete',
+  'rtdb.rules.publish',
+  'documents.document.create',
+  'documents.document.update',
+  'documents.document.delete',
+  'documents.recursive_delete',
+  'documents.index.create',
+  'documents.index.delete',
+  'documents.field.update',
+  'documents.field.clear',
+  'documents.ttl.update',
+  'documents.ttl.clear',
+  'storage.upload.issue',
+  'storage.object.upload',
+  'storage.object.update',
+  'storage.object.delete',
+  'storage.object.token.create',
+  'storage.object.token.delete',
+  'storage.bucket.cors.update',
 ] as const;
 
 type AuditAction = (typeof AUDIT_ACTIONS)[number];

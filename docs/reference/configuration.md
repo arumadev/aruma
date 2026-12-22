@@ -226,7 +226,7 @@ Three tables are kept for a configurable number of days, under `retention` in th
 | Key | Variable | Default | Table |
 |---|---|---|---|
 | `auth_audit_days` | `ARUMA_RETENTION_AUTH_AUDIT_DAYS` | `90` | `auth.audit`: a row per sign-in attempt (successful or denied), per email action code and per session cookie issued. Nothing in the server reads it; it is there for your own queries |
-| `control_audit_days` | `ARUMA_RETENTION_CONTROL_AUDIT_DAYS` | `90` | `control.audit_log`: administrative actions from the console and the Management API, shown on the audit log pages. At least `7`: the database itself refuses to delete a row younger than seven days, or to change any row |
+| `control_audit_days` | `ARUMA_RETENTION_CONTROL_AUDIT_DAYS` | `90` | `control.audit_log`: administrative actions from the console and the Management API, shown on the audit log pages ([what it holds](console-api.md#projects)). At least `7`: the database itself refuses to delete a row younger than seven days, or to change any row |
 | `events_days` | `ARUMA_RETENTION_EVENTS_DAYS` | `30` | `events.changes`: the shared change log, a row per account created. Nothing in the server reads it yet |
 
 Credentials and temporary rows go a fixed time after they stop working, with no setting:

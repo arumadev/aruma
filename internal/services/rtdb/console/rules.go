@@ -95,5 +95,9 @@ func (h *handlers) putRules(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if err := h.audit(r, t, "rtdb.rules.publish", t.Name, nil); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"rules": in.Rules})
 }

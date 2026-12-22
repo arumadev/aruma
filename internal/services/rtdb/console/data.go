@@ -3,8 +3,10 @@ package console
 import (
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -217,6 +219,14 @@ func (h *handlers) setData(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	action := "rtdb.data.set"
+	if string(value) == "null" {
+		action = "rtdb.data.delete"
+	}
+	if err := h.audit(r, t, action, displayPath(nodePath(r)), nil); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -237,7 +247,23 @@ func (h *handlers) updateData(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if err := h.audit(r, t, "rtdb.data.update", displayPath(nodePath(r)), updatedPaths(value)); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxAuditPaths caps the paths of one update its audit entry lists.
+const maxAuditPaths = 20
+
+// updatedPaths describes an update in the audit log: how many paths it wrote and the first of
+// them, relative to the entry's target.
+func updatedPaths(value json.RawMessage) map[string]any {
+	var children map[string]json.RawMessage
+	_ = json.Unmarshal(value, &children) // the update was applied, so it is an object
+	paths := slices.Sorted(maps.Keys(children))
+	return map[string]any{"count": len(paths), "paths": paths[:min(len(paths), maxAuditPaths)]}
 }
 
 // deleteData removes the node at ?path= and everything below it.
@@ -252,6 +278,10 @@ func (h *handlers) deleteData(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		h.fail(w, r, err)
+		return
+	}
+	if err := h.audit(r, t, "rtdb.data.delete", displayPath(nodePath(r)), nil); err != nil {
+		h.m.Fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
