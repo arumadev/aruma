@@ -41,6 +41,9 @@ func (s *Service) GetUsers(ctx context.Context, p Project, uids, emails []string
 	if len(uids)+len(emails) > maxBatch {
 		return nil, failf("TOO_MANY_IDENTIFIERS", "at most 1000 identifiers")
 	}
+	// An identifier no user can have matches nobody.
+	unstorable := func(id string) bool { return !storable(id) }
+	uids, emails = slices.DeleteFunc(slices.Clone(uids), unstorable), slices.DeleteFunc(slices.Clone(emails), unstorable)
 	var rows []queries.AuthUser
 	if len(uids) > 0 {
 		r, err := s.q.GetUsersByUIDs(ctx, queries.GetUsersByUIDsParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uids: uids})
@@ -69,6 +72,9 @@ func (s *Service) GetUsers(ctx context.Context, p Project, uids, emails []string
 
 // GetUser returns one user by uid.
 func (s *Service) GetUser(ctx context.Context, p Project, uid string) (User, error) {
+	if !validUID(uid) {
+		return User{}, ErrUserNotFound
+	}
 	raw, err := s.q.GetUser(ctx, queries.GetUserParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: uid})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrUserNotFound
@@ -84,6 +90,9 @@ func (s *Service) GetUser(ctx context.Context, p Project, uid string) (User, err
 func (s *Service) ListUsers(ctx context.Context, p Project, pageToken string, max int) ([]User, string, error) {
 	if max <= 0 || max > maxBatch {
 		max = maxBatch
+	}
+	if !storable(pageToken) {
+		return nil, "", ErrInvalidPageSelection
 	}
 	rows, err := s.q.ListUsers(ctx, queries.ListUsersParams{ProjectNumber: p.Number, TenantID: p.Tenant, After: pageToken, PageSize: int32(max + 1)})
 	if err != nil {
@@ -134,7 +143,7 @@ func (s *Service) loadUsers(ctx context.Context, p Project, rows []queries.AuthU
 }
 
 // validUID accepts the uids Firebase does: 1 to 128 characters.
-func validUID(uid string) bool { return uid != "" && len(uid) <= 128 }
+func validUID(uid string) bool { return uid != "" && len(uid) <= 128 && storable(uid) }
 
 // CreateUser creates a user as createUser does. The password, when given, follows the
 // project's policy; an empty uid gets a generated one.
@@ -222,6 +231,9 @@ func (s *Service) setAdminPassword(ctx context.Context, q *queries.Queries, p Pr
 // UpdateUser applies an admin change. A new email or password revokes the user's sessions,
 // as does RevokeTokens.
 func (s *Service) UpdateUser(ctx context.Context, p Project, in AdminUser) (User, error) {
+	if !validUID(in.UID) {
+		return User{}, ErrUserNotFound
+	}
 	cfg, err := s.Config(ctx, p)
 	if err != nil {
 		return User{}, err

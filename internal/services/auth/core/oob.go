@@ -389,6 +389,20 @@ func (s *Service) codeUser(ctx context.Context, q *queries.Queries, p Project, r
 	return raw, nil
 }
 
+// lockCodeUser locks the user of a code before the code itself, the order in which every change of
+// an account takes them. Using a code retires the user's others, so two codes of one user used at
+// once would otherwise each hold what the other waits for. A missing user is codeUser's to refuse.
+func lockCodeUser(ctx context.Context, q *queries.Queries, row queries.AuthOobCode) error {
+	if row.Uid == nil {
+		return nil
+	}
+	_, err := q.GetUserForUpdate(ctx, queries.GetUserForUpdateParams{ProjectNumber: row.ProjectNumber, TenantID: row.TenantID, Uid: *row.Uid})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
 // The codes a change leaves behind. A change of address retires every open code of the user:
 // each was issued for the old address (a recovery code, for the change just superseded) and
 // would come back to life if that address returned. A change of password retires the open
@@ -460,6 +474,9 @@ func (s *Service) ResetPassword(ctx context.Context, p Project, code, newPasswor
 	pr := Project{Number: p.Number, ID: p.ID, Tenant: row.TenantID}
 	var validAfter time.Time
 	err = s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
+		if err := lockCodeUser(ctx, q, row); err != nil {
+			return err
+		}
 		if _, err := q.UseOobCode(ctx, queries.UseOobCodeParams{ProjectNumber: p.Number, CodeHash: row.CodeHash}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrInvalidOobCode
@@ -518,6 +535,9 @@ func (s *Service) ApplyActionCode(ctx context.Context, p Project, code, lang, ap
 	var u User
 	var emailChanged bool
 	err = s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
+		if err := lockCodeUser(ctx, q, row); err != nil {
+			return err
+		}
 		if _, err := q.UseOobCode(ctx, queries.UseOobCodeParams{ProjectNumber: p.Number, CodeHash: row.CodeHash}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrInvalidOobCode

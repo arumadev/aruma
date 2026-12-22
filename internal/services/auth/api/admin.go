@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -331,6 +332,10 @@ func (a *API) adminBatchDelete(w http.ResponseWriter, r *http.Request, p core.Pr
 		return
 	}
 	for j, e := range res {
+		if _, ok := errors.AsType[*core.Error](e); !ok {
+			a.log.Error("batch delete", "error", e, "request_id", httpx.RequestID(r.Context()))
+			e = &core.Error{Code: "INTERNAL_ERROR"} // never the database's own text
+		}
 		failed[index[j]] = e
 	}
 	type itemError struct {

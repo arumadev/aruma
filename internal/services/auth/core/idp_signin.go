@@ -113,13 +113,13 @@ func (s *Service) SignInWithIdP(ctx context.Context, p Project, in IdPInput) (*I
 		return nil, err
 	}
 	r := profile(a)
-	var linkTo *User
+	var linkTo *IDClaims
 	if in.IDToken != "" {
-		u, _, err := s.VerifyIDToken(ctx, p, in.IDToken)
+		_, c, err := s.VerifyIDToken(ctx, p, in.IDToken)
 		if err != nil {
 			return nil, err
 		}
-		linkTo = &u
+		linkTo = &c
 	}
 	autoCreate := (in.AutoCreate == nil || *in.AutoCreate) && !strings.HasPrefix(a.authType, "reauth")
 	cfg, err := s.Config(ctx, p)
@@ -130,12 +130,19 @@ func (s *Service) SignInWithIdP(ctx context.Context, p Project, in IdPInput) (*I
 	if err != nil {
 		return nil, err
 	}
-	err = s.tx(ctx, func(q *queries.Queries, tx pgx.Tx) error {
+	signIn := func(q *queries.Queries, tx pgx.Tx) error {
 		if linkTo != nil {
 			return s.linkIdP(ctx, q, sg, p, a, r, *linkTo)
 		}
 		return s.signInIdP(ctx, q, tx, sg, p, cfg, a, r, autoCreate)
-	})
+	}
+	err = s.tx(ctx, signIn)
+	if _, ok := store.UniqueViolation(err); ok && linkTo == nil {
+		// The first sign-in happened twice at once, and the other one created the account:
+		// resolve it again, from a clean result.
+		r = profile(a)
+		err = s.tx(ctx, signIn)
+	}
 	if c, ok := store.UniqueViolation(err); ok {
 		err = ErrEmailExists
 		if strings.Contains(c, "provider") {
@@ -318,6 +325,11 @@ func (s *Service) signInIdP(ctx context.Context, q *queries.Queries, tx pgx.Tx, 
 		raw, err := q.GetUserByEmail(ctx, queries.GetUserByEmailParams{ProjectNumber: p.Number, TenantID: p.Tenant, Email: r.Email})
 		switch {
 		case err == nil && r.EmailVerified:
+			// The row is written back below: read it again under its lock, or an admin's change
+			// made in between (disabling the account, its claims) would be undone.
+			if raw, err = q.GetUserForUpdate(ctx, queries.GetUserForUpdateParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: raw.Uid}); err != nil {
+				return err
+			}
 			if raw.Disabled {
 				return ErrUserDisabled
 			}
@@ -391,7 +403,17 @@ func (s *Service) dropCredentials(ctx context.Context, q *queries.Queries, p Pro
 
 // linkIdP adds the provider to the signed-in user, keeping its uid (an anonymous user is
 // upgraded in place). The identity must not belong to another account, nor its email.
-func (s *Service) linkIdP(ctx context.Context, q *queries.Queries, sg *tokens.Signer, p Project, a *assertion, r *IdPResult, u User) error {
+func (s *Service) linkIdP(ctx context.Context, q *queries.Queries, sg *tokens.Signer, p Project, a *assertion, r *IdPResult, c IDClaims) error {
+	// Every check below is on the locked user: a link that overlaps a revocation, or another
+	// link of the same provider, must see it.
+	raw, err := s.lockTokenUser(ctx, q, p, c)
+	if err != nil {
+		return err
+	}
+	u, err := s.loadUser(ctx, q, p, raw)
+	if err != nil {
+		return err
+	}
 	owner, err := q.GetUserByProvider(ctx, queries.GetUserByProviderParams{ProjectNumber: p.Number, TenantID: p.Tenant, ProviderID: r.ProviderID, RawID: r.RawID})
 	switch {
 	case err == nil && owner.Uid != u.UID:
@@ -413,10 +435,6 @@ func (s *Service) linkIdP(ctx context.Context, q *queries.Queries, sg *tokens.Si
 			return err
 		}
 	}
-	raw, err := q.GetUserForUpdate(ctx, queries.GetUserForUpdateParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: u.UID})
-	if err != nil {
-		return err
-	}
 	email, verified := raw.Email, raw.EmailVerified
 	switch {
 	case raw.Email == nil && r.Email != "":
@@ -437,6 +455,18 @@ func (s *Service) linkIdP(ctx context.Context, q *queries.Queries, sg *tokens.Si
 // finishIdP records the provider on the account, keeps Apple's refresh token for revocation,
 // and starts the session.
 func (s *Service) finishIdP(ctx context.Context, q *queries.Queries, sg *tokens.Signer, p Project, a *assertion, r *IdPResult, raw queries.AuthUser, isNew bool) error {
+	if !isNew {
+		// The user's row before its provider's, as every other change takes them: two sign-ins of
+		// one user that lock them in opposite orders deadlock.
+		var err error
+		raw, err = q.GetUserForUpdate(ctx, queries.GetUserForUpdateParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: raw.Uid})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrUserNotFound
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if raw.Disabled {
 		return ErrUserDisabled
 	}
