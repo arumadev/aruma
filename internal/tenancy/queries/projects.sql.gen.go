@@ -352,6 +352,31 @@ func (q *Queries) ListOwnedProjects(ctx context.Context, arg ListOwnedProjectsPa
 	return items, nil
 }
 
+const lockProject = `-- name: LockProject :one
+SELECT project_number, project_id, display_name, owner_account_id, state, etag, auth_domain, created_at, updated_at, delete_time, expire_time FROM control.projects WHERE project_number = $1 FOR NO KEY UPDATE
+`
+
+// A project's administrative writes take turns: what one reads (its state, its keys, an app's
+// etag) is still true when it writes. FOR NO KEY UPDATE leaves the data plane's foreign keys free.
+func (q *Queries) LockProject(ctx context.Context, projectNumber int64) (ControlProject, error) {
+	row := q.db.QueryRow(ctx, lockProject, projectNumber)
+	var i ControlProject
+	err := row.Scan(
+		&i.ProjectNumber,
+		&i.ProjectID,
+		&i.DisplayName,
+		&i.OwnerAccountID,
+		&i.State,
+		&i.Etag,
+		&i.AuthDomain,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeleteTime,
+		&i.ExpireTime,
+	)
+	return i, err
+}
+
 const projectIDTaken = `-- name: ProjectIDTaken :one
 SELECT EXISTS (SELECT 1 FROM control.projects WHERE project_id = $1)
 `

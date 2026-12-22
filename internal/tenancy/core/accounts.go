@@ -184,14 +184,18 @@ func (s *Service) Login(ctx context.Context, email, password string, client Clie
 	if !ok || acc.Disabled {
 		return nil, errBadCredentials
 	}
-	if rehash {
+	res, err := s.startSession(ctx, acc, client)
+	if err == nil && rehash {
 		if h, err := s.hasher.Hash(ctx, password); err == nil {
-			_ = s.q.SetAccountPassword(ctx, queries.SetAccountPasswordParams{ID: acc.ID, PasswordHash: h})
+			_ = s.q.RehashAccountPassword(ctx, queries.RehashAccountPasswordParams{ID: acc.ID, PasswordHash: h, OldHash: acc.PasswordHash})
 		}
 	}
-	return s.startSession(ctx, acc, client)
+	return res, err
 }
 
+// startSession signs acc in. acc is as its password was verified, a while ago by now: an account
+// whose password changed or that was disabled since then gets no session, which the change, done
+// revoking the account's sessions, would never see.
 func (s *Service) startSession(ctx context.Context, acc queries.ControlAccount, client ClientInfo) (*LoginResult, error) {
 	token := crypto.NewToken("")
 	now := time.Now()
@@ -199,14 +203,25 @@ func (s *Service) startSession(ctx context.Context, acc queries.ControlAccount, 
 	if client.IP.IsValid() {
 		ip = &client.IP
 	}
-	ua := truncate(client.UserAgent, 300)
-	sess, err := s.q.CreateSession(ctx, queries.CreateSessionParams{
-		AccountID:         acc.ID,
-		TokenHash:         s.keys.HashToken(token),
-		Ip:                ip,
-		UserAgent:         &ua,
-		IdleExpiresAt:     now.Add(s.opts.IdleTimeout),
-		AbsoluteExpiresAt: now.Add(s.opts.AbsoluteTimeout),
+	ua := truncate(strings.ToValidUTF8(client.UserAgent, "\uFFFD"), 300)
+	var sess queries.ControlSession
+	err := s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
+		held, err := q.HoldAccount(ctx, acc.ID)
+		if err != nil {
+			return err
+		}
+		if held.PasswordHash != acc.PasswordHash || held.Disabled {
+			return errBadCredentials
+		}
+		sess, err = q.CreateSession(ctx, queries.CreateSessionParams{
+			AccountID:         acc.ID,
+			TokenHash:         s.keys.HashToken(token),
+			Ip:                ip,
+			UserAgent:         &ua,
+			IdleExpiresAt:     now.Add(s.opts.IdleTimeout),
+			AbsoluteExpiresAt: now.Add(s.opts.AbsoluteTimeout),
+		})
+		return err
 	})
 	if err != nil {
 		return nil, internal(err)
@@ -288,6 +303,14 @@ func (s *Service) ChangePassword(ctx context.Context, p *authn.Principal, curren
 		return internal(err)
 	}
 	return internal(s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
+		locked, err := q.LockAccount(ctx, acc.ID)
+		if err != nil {
+			return err
+		}
+		if locked.PasswordHash != acc.PasswordHash {
+			// Changed or reset since current was verified: it is no longer the current one.
+			return apierr.Invalid("currentPassword", "The current password is incorrect.")
+		}
 		if err := q.SetAccountPassword(ctx, queries.SetAccountPasswordParams{ID: acc.ID, PasswordHash: hash}); err != nil {
 			return err
 		}

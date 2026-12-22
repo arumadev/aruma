@@ -23,6 +23,22 @@ RETURNING *;
 -- name: SetAccountPassword :exec
 UPDATE control.accounts SET password_hash = @password_hash, updated_at = now() WHERE id = @id;
 
+-- name: RehashAccountPassword :exec
+-- Only over the hash that was verified: a password changed meanwhile stays changed.
+UPDATE control.accounts SET password_hash = @password_hash, updated_at = now()
+WHERE id = @id AND password_hash = @old_hash;
+
+-- name: HoldAccount :one
+-- Keeps the account's password and state as read until the transaction ends: a change of either
+-- waits, then revokes what the transaction created.
+SELECT * FROM control.accounts WHERE id = @id FOR SHARE;
+
+-- name: LockAccount :one
+SELECT * FROM control.accounts WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: SessionRevoked :one
+SELECT (revoked_at IS NOT NULL)::boolean AS revoked FROM control.sessions WHERE id = @id;
+
 -- name: SetAccountDisabled :exec
 UPDATE control.accounts SET disabled = @disabled, updated_at = now() WHERE id = @id;
 
