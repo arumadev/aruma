@@ -4,13 +4,16 @@ This page is for people who run Aruma and people who change its code. It says wh
 
 ## What runs
 
-Aruma is one Go binary and one PostgreSQL database (version 18 or newer).
+Aruma is one Go binary and one PostgreSQL 18 database. Older versions do not work, and newer ones are not tested.
 
 - The binary serves every Firebase service you turn on, the Management API, the console and the health checks.
 - The console (a Next.js app, in English and Arabic) is built to static files and embedded in the binary. There is nothing else to deploy.
 - PostgreSQL holds all state. The exception is Cloud Storage, which keeps object bytes in a directory on a local disk and keeps everything that points to them in PostgreSQL.
 - `aruma serve` never changes the database schema. You run `aruma migrate up` first, and the server refuses to start on an old schema.
-- Realtime Database, Cloud Storage and the Document Database each assume one Aruma process per database. The Realtime Database and the Document Database enforce this with a PostgreSQL advisory lock that the process holds on a dedicated connection. Storage enforces it with a lock on its data directory. A second process answers the service it could not lock with `UNAVAILABLE`, and `/readyz` answers 503 while the Realtime Database or Document Database lock is not held, so a load balancer keeps traffic on the instance that holds them. A lock lost to a Postgres restart is taken again by the guard, and the Realtime Database closes its open connections first.
+- Realtime Database, Cloud Storage and the Document Database each assume one Aruma process per database. The Realtime Database and the Document Database enforce this with a PostgreSQL advisory lock that the process holds on a dedicated connection. Storage enforces it with a lock on its data directory.
+  - A second process with the same Storage directory waits for that lock and does not open its port until it has it.
+  - Without Storage, a second process answers the service it could not lock with `UNAVAILABLE`, and `/readyz` answers 503 while the Realtime Database or Document Database lock is not held, so a load balancer keeps traffic on the instance that holds them.
+  - A lock lost to a Postgres restart is taken again by the guard, and the Realtime Database closes its open connections first.
 
 ## Ports and hosts
 
@@ -63,7 +66,7 @@ Security rules for Firestore and Storage run in one hand-written Go engine. Rule
 ## Tenancy
 
 - **Project.** Has a `project_id` (6 to 30 characters, lowercase letters, digits and hyphens, never reused) and a 12-digit `project_number` that the server generates. Deleting a project or app is soft for 30 days and can be undone in that time.
-- **Isolation.** Every project's data is reached through its project number, directly or through a project-scoped parent such as a Realtime Database id. A CI test fails any SQL query on a project table that neither filters by project nor carries a reviewed scope annotation. Aruma does not use PostgreSQL row-level security. The annotated queries (58 today) are lookups by a key that is unique across projects, such as a token hash or an app id, lists by owner, and background jobs that work across all projects. Each states its reason.
+- **Isolation.** Every project's data is reached through its project number, directly or through a project-scoped parent such as a Realtime Database id. A CI test fails any SQL query on a project table that neither filters by project nor carries a reviewed scope annotation. Aruma does not use PostgreSQL row-level security. The annotated queries (68 today) are lookups by a key that is unique across projects, such as a token hash or an app id, lists by owner, and background jobs that work across all projects. Each states its reason.
 - **App.** Belongs to one project and one platform (`web`, `ios` or `android`). Its `app_id` is `1:<project_number>:<platform>:<16 hex>`.
 - **API key.** One per platform per project. It starts with `Aru` and is 39 characters long. It is not a secret and gives no admin right. It only tells Aruma which project a request is for, and its restrictions (referrers, bundle IDs, package and SHA-1) are enforced like Google's.
 - **Service account.** Named `<name>@<project_id>.sa.<project_domain>`. Its private key is shown once when you create it and is never stored; Aruma keeps only the public key. Admin SDKs use it to get tokens (`aruma_sat_…`) from `/oauth2/v1/token`.

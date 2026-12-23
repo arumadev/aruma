@@ -335,14 +335,18 @@ func (x *executor) scan(sc *query.Scan) (*scanReader, bool) {
 	for _, p := range sc.Prefix {
 		base, _ = x.appendPart(base, p)
 	}
-	r := &scanReader{x: x, sc: sc, id: id, base: base, lo: base, hi: successor(base)}
+	r := &scanReader{x: x, sc: sc, id: id, base: base, lo: base, hi: successor(base), exact: true}
 	for _, b := range sc.Lo {
-		if k, ok := x.bound(base, b); ok && (k == nil || bytes.Compare(k, r.lo) > 0) {
+		k, ok := x.bound(base, b)
+		r.exact = r.exact && ok
+		if ok && (k == nil || bytes.Compare(k, r.lo) > 0) {
 			r.lo = k
 		}
 	}
 	for _, b := range sc.Hi {
-		if k, ok := x.bound(base, b); ok && k != nil && (r.hi == nil || bytes.Compare(k, r.hi) < 0) {
+		k, ok := x.bound(base, b)
+		r.exact = r.exact && ok
+		if ok && k != nil && (r.hi == nil || bytes.Compare(k, r.hi) < 0) {
 			r.hi = k
 		}
 	}
@@ -417,6 +421,8 @@ type scanReader struct {
 	buf    []core.IndexHit
 	gen    int
 	done   bool
+	// exact is false when a bound no key can hold was left to the runner.
+	exact bool
 }
 
 // head returns the reader's next entry without taking it; nil past the last.

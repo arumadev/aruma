@@ -31,6 +31,7 @@ interface Ruleset {
 /** A request body, whichever route it is for. */
 interface Body {
   source?: string;
+  rulesetName?: string;
   collectionGroup?: string;
   index?: Index;
   indexConfig?: { indexes: Index[] };
@@ -109,11 +110,13 @@ export class MockDocumentsAdmin {
     const route = `${method} ${sub}`;
     if (route === 'GET /rules') {
       const cur = this.rulesets.find((r) => r.id === this.current);
-      return ok({ published: this.published, source: cur?.source ?? '', rulesetName: `projects/${PROJECT}/rulesets/${this.current}`, updateTime: cur?.createTime });
+      return ok({ published: this.published, source: cur?.source ?? '', rulesetName: this.published ? `projects/${PROJECT}/rulesets/${this.current}` : '', updateTime: cur?.createTime });
     }
     if (route === 'PUT /rules') {
       const issues = check(String(body.source));
       if (issues.some((i) => i.severity === 'ERROR')) return this.invalid(issues);
+      const published = this.published ? `projects/${PROJECT}/rulesets/${this.current}` : '';
+      if (body.rulesetName !== undefined && body.rulesetName !== published) return fail(409, 'ABORTED', 'The rules were published again since they were read. Read them again and retry.');
       const id = `r${this.rulesets.length + 1}`;
       const createTime = new Date(NOW + this.rulesets.length * 60_000).toISOString();
       this.rulesets.unshift({ id, createTime, source: String(body.source) });

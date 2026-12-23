@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"slices"
 )
 
@@ -97,6 +98,9 @@ func ParseUpdate(base Path, data json.RawMessage, maxString int) (*Write, error)
 	if _, err := dec.Token(); err != nil {
 		return nil, ErrInvalidData
 	}
+	if _, err := dec.Token(); err != io.EOF { // data after the object, as ParseData refuses it
+		return nil, ErrInvalidData
+	}
 	slices.SortStableFunc(w.Update, func(a, b Child) int { return comparePaths(a.Path, b.Path) })
 	for i := 1; i < len(w.Update); i++ {
 		// Sorted, a path comes right before the paths below it.
@@ -123,6 +127,18 @@ type Change struct {
 	Path  Path
 	Value *Node   // a set
 	Merge []Child // an update; nil for a set
+}
+
+// targets are the paths a change writes.
+func (ch Change) targets() []Path {
+	if ch.Merge == nil {
+		return []Path{ch.Path}
+	}
+	out := make([]Path, len(ch.Merge))
+	for i, c := range ch.Merge {
+		out[i] = ch.Path.Join(c.Path)
+	}
+	return out
 }
 
 // resolve prepares w in tx at server time now, in milliseconds, writing nothing: the server
@@ -161,14 +177,48 @@ func (ch Change) parts() []Change {
 	return out
 }
 
-// store writes a resolved change in tx.
-func (ch Change) store(ctx context.Context, tx StoreTx) error {
-	if ch.Merge == nil {
-		return tx.Write(ctx, ch.Path, ch.Value)
-	}
-	for _, c := range ch.Merge {
-		if err := tx.Write(ctx, ch.Path.Join(c.Path), c.Value); err != nil {
+// checkPriorities refuses with ErrNoNode a change that sets the priority of a node that does
+// not exist, even one another child of the update creates, as the emulator 4.11.2 does. Null has
+// no priority, so an ok would tell the client that a priority was kept that was not. Clearing
+// one is always allowed.
+func (ch Change) checkPriorities(ctx context.Context, tx StoreTx) error {
+	for _, c := range ch.children() {
+		at := ch.Path.Join(c.Path)
+		if !at.IsPriority() || c.Value == nil {
+			continue
+		}
+		leaf, has, err := tx.Peek(ctx, at.Parent())
+		if err != nil {
 			return err
+		}
+		if leaf == nil && !has {
+			return ErrNoNode
+		}
+	}
+	return nil
+}
+
+// children is the change as an update's children: a set is one, at the change's own path.
+func (ch Change) children() []Child {
+	if ch.Merge == nil {
+		return []Child{{Value: ch.Value}}
+	}
+	return ch.Merge
+}
+
+// store writes a resolved change in tx: the priorities an update sets come last, as the SDKs
+// apply them (CompoundWrite.ts applySubtreeWrite), so that the other children cannot empty
+// their node in between and lose them.
+func (ch Change) store(ctx context.Context, tx StoreTx) error {
+	for _, priorities := range []bool{false, true} {
+		for _, c := range ch.children() {
+			at := ch.Path.Join(c.Path)
+			if at.IsPriority() != priorities {
+				continue
+			}
+			if err := tx.Write(ctx, at, c.Value); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

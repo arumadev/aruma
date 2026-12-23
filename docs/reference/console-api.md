@@ -16,7 +16,7 @@ The private JSON API behind the dashboard. It is not a public contract: it chang
   - **Session.** The cookie `__Host-aruma_session` (`aruma_session` on plain-http non-loopback hosts) is set by setup, login and signup. Every request that changes state must send `X-Aruma-CSRF: <csrfToken>`. The token comes from the login, setup and signup responses and from `GET /me`. Cross-origin browser writes are refused.
   - **Bearer.** `Authorization: Bearer aruma_pat_…` uses a personal CLI token. It needs no CSRF header. Routes marked *session only* refuse it.
 - **Pagination:** `pageSize` (default 100, max 1000) and `pageToken`. Responses carry `nextPageToken`, which is empty on the last page. `showDeleted=true` includes soft-deleted items.
-- **Concurrency:** resources carry an `etag`. Send it back on `PATCH` to reject stale writes with `ABORTED` (409). Omitted, the write is unconditional.
+- **Concurrency:** resources carry an `etag`. Send it back on `PATCH` to reject stale writes with `ABORTED` (409). Omitted, the write is unconditional. The three rules editors work the same way: `PUT …/storage/rules` and `PUT …/documents/rules` take the `rulesetName` their `GET` answered with (`""` while nothing is published), and `PUT …/database/rules` its `etag`. When other rules have been published since, nothing is saved or published. The CLI, `firebase deploy` and the REST and Management APIs name none, so they always publish.
 - **Times:** RFC 3339 UTC. Project numbers are strings.
 
 ## Bootstrap and authentication
@@ -63,6 +63,10 @@ The private JSON API behind the dashboard. It is not a public contract: it chang
 | GET | `/projects/{project}/auditLog` | → `{entries: [{id, time, actorType, actorId, action, target, result, ip, details}], nextPageToken}`, newest first |
 
 `Project` = `{name, projectId, projectNumber, displayName, state: "ACTIVE"|"DELETED", etag, authDomain, storageBucket, createTime, updateTime, deleteTime?, expireTime?}`.
+
+The audit log holds every change to the project made through this API: the project itself, its apps, keys, service accounts and rules, Auth (`auth.*`), the Realtime Database (`rtdb.*`), the Document Database (`documents.*`) and Storage (`storage.*`). The Management API's changes to projects, apps, keys, service accounts and rules are in it too. What apps, the Admin SDKs and the public Auth, database and Storage APIs change (users, data, files, indexes, the rules of `PUT /.settings/rules.json`) is not.
+
+`target` names what changed (a uid, a data path, a setting) and `details` at most the names of the fields or paths, never a password, secret, claim or stored value.
 
 Project ids are 6–30 characters of `a-z0-9-`. They start with a letter, don't end with `-`, never change, and are never reused.
 
@@ -202,9 +206,66 @@ Every path below starts with `/projects/{project}/database`. Session or CLI toke
 | PUT | `/data?path=` | `{value}` → 204. `set()`: replaces the node; `value` is in the SDKs' export format (`.priority`, `.value`, `{".sv": "timestamp"}`); `null` deletes |
 | PATCH | `/data?path=` | `{value: {"<relative/path>": value, …}}` → 204. `update()`: the children are written at once |
 | DELETE | `/data?path=` | → 204. Removes the node and everything below it |
-| GET | `/rules` | → `{rules}`: the document as stored, comments included |
-| PUT | `/rules` | `{rules}` → `{rules}`. Saved as written once it loads, the way `PUT /.settings/rules.json` saves it. Otherwise `INVALID_ARGUMENT` with a `BadRequest` violation on `rules` and a detail `{"@type": "type.aruma.dev/rtdb.RulesErrors", errors: [{line, column, path?, message}]}` listing every error at its 1-based line and column (characters), and `path` naming the rule (`rules/users/$uid/.write`) |
+| GET | `/rules` | → `{rules, etag}`: the document as stored, comments included |
+| PUT | `/rules` | `{rules, etag?}` → `{rules, etag}`. Saved as written once it loads, the way `PUT /.settings/rules.json` saves it. Otherwise `INVALID_ARGUMENT` with a `BadRequest` violation on `rules` and a detail `{"@type": "type.aruma.dev/rtdb.RulesErrors", errors: [{line, column, path?, message}]}` listing every error at its 1-based line and column (characters), and `path` naming the rule (`rules/users/$uid/.write`) |
 
 - `path` is `/`-separated from the root (`/`, `/users/amal`); keys may not be empty or hold `. # $ [ ] /` or control characters, at most 768 bytes in all and 32 deep.
 - `Child` = `{key, value}` for a leaf (`truncated: true` when a string over 1000 bytes is cut; read the child's own path for all of it), or `{key, hasChildren: true}`.
 - Bodies are capped at 1 MiB, like every console route; larger imports belong to the REST API.
+
+## Cloud Storage: files, rules and settings
+
+Every path below starts with `/projects/{project}/storage`. Session or CLI token. They act on the project's bucket as an admin: rules do not apply. While the server runs without `storage.enabled`, `GET /storage` answers `enabled: false` and every other route `FAILED_PRECONDITION`. Every change is in the audit log.
+
+| Method | Path | Body → Response |
+|---|---|---|
+| GET | (the prefix itself) | → `{bucket, enabled, limits?: {objectBytes, projectBytes, metadataBytes, headerFieldBytes, listMaxResults, uploadSessionSeconds, requestBytes}}` |
+| GET | `/objects?prefix=&pageSize=&pageToken=` | → `{prefixes: [string], items: [Object], nextPageToken?}`: one folder's subfolders and files. `prefix` is empty for the root, else ends in `/`; `pageSize` is at most `listMaxResults` |
+| GET | `/object?name=` | → `Object` |
+| PATCH | `/object?name=` | any of `{contentType, contentEncoding, contentDisposition, contentLanguage, cacheControl, metadata}` → `Object`. A `null` field is deleted; `metadata: null` clears the custom metadata, and a `null` key in it deletes that key |
+| DELETE | `/object?name=` | → `{}` |
+| GET | `/object:download?name=` | → the bytes, always as an attachment |
+| POST | `/object:createToken?name=` | → `Object` with a new download link |
+| POST | `/object:deleteToken?name=` | `{token}` → `Object`. Revoking the last token makes another at once |
+| POST | `/uploads` | `{name, size, contentType?, contentEncoding?, contentDisposition?, contentLanguage?, cacheControl?, metadata?}` → `{uploadUrl, bucket, name, size, startBy, expireTime}`. The bytes go to `uploadUrl` with the resumable protocol; the first must arrive before `startBy`, the last before `expireTime`. The URL is a credential |
+| GET | `/rules` | → `{published, source, rulesetName, updateTime?}`. `published: false` while the locked default runs |
+| PUT | `/rules` | `{source, rulesetName?}` → `{published, source, rulesetName, updateTime, issues}`. A source that does not compile is `INVALID_ARGUMENT` with its issues, and nothing is saved |
+| POST | `/rules:validate` | `{source}` → `{valid, issues}`. Saves nothing |
+| GET | `/usage` | → `{usedBytes, reservedBytes, objects, quotaBytes}`. `quotaBytes: 0` is unlimited |
+| GET | `/cors` | → `{cors: [{origin, method, responseHeader, maxAgeSeconds}]}` |
+| PUT | `/cors` | `{cors}` → the same. An empty list removes the rules |
+
+- `Object` = `{name, bucket, size, contentType?, contentEncoding?, contentDisposition?, contentLanguage?, cacheControl?, metadata, downloadTokens, downloadUrls, generation, metageneration, md5Hash, crc32c, timeCreated, updated}`.
+- An issue of `/rules` and `/rules:validate` is `{sourcePosition?: {fileName, line, column, currentOffset, endOffset}, description, severity}`.
+
+## Document Database: data, rules, indexes and usage
+
+Every path below starts with `/projects/{project}/documents`. Session or CLI token. They act on the `(default)` database as an admin: rules do not apply. While the server runs without `documents.enabled`, `GET /documents` answers `enabled: false` and every other route `FAILED_PRECONDITION`. Errors keep Firestore's codes and messages. Every change is in the audit log.
+
+| Method | Path | Body → Response |
+|---|---|---|
+| GET | (the prefix itself) | → `{enabled, databaseId, name, limits?: {pageSize, collectionsPageSize, maxPageSize, documentBytes, fieldDepth, requestBytes, recursiveDeleteDocs}}` |
+| GET | `/collections?path=&pageSize=&pageToken=` | → `{collectionIds, nextPageToken?}`. `path` is a document, or empty for the root |
+| GET | `/documents?path=&pageSize=&pageToken=&fields=` | → `{documents: [Document], nextPageToken?}` in id order. `path` is a collection; `fields=false` leaves the fields out |
+| POST | `/documents?path=` | `{documentId?, fields}` → `Document`. `path` is a collection; the server makes an id when none is given |
+| POST | `/documents:recursiveDelete` | `{path}` → `{deleted, done}`. A document or a collection and everything below it, at most 5,000 documents a call; repeat until `done` |
+| GET | `/document?path=` | → `Document` |
+| PATCH | `/document?path=` | `{fields, updateMask?, exists?, updateTime?}` → `Document`. Without `updateMask` the edit replaces every field; a path in the mask and not in `fields` is deleted. `exists` and `updateTime` are preconditions |
+| DELETE | `/document?path=` | → `{}`. Subcollections stay |
+| GET | `/rules` | → `{published, source, rulesetName, updateTime?}` |
+| PUT | `/rules` | `{source, rulesetName?}` → as for Storage |
+| POST | `/rules:validate` | `{source}` → `{valid, issues}` |
+| POST | `/rules:simulate` | `{method: "get"\|"create"\|"update"\|"delete", path, auth?: {uid, provider?, email?, emailVerified?, name?, phoneNumber?}, data?, source?}` → `{allowed, statements: [{line, column, methods, outcome, message?}], issues}`. The Rules Playground: it judges by `source`, or by the published rules, and writes nothing |
+| GET | `/rulesets?pageSize=&pageToken=` | → `{rulesets: [{name, createTime, current}], nextPageToken?}`, newest first |
+| GET | `/rulesets/{ruleset}` | → `{name, createTime, source}` |
+| GET, POST | `/indexes` | GET → `{indexes}`. POST `{collectionGroup, index}` → the build's operation |
+| DELETE | `/indexes/{group}/{id}` | → `{}` |
+| GET | `/fields` | → `{fields}`: the single-field exemptions |
+| PUT, DELETE | `/fields?group=&field=` | PUT `{indexConfig: {indexes}}` → operation; no indexes exempts the field. DELETE returns the field to the default |
+| GET | `/ttl` | → `{fields}`: the TTL policies |
+| PUT, DELETE | `/ttl?group=&field=` | Sets or removes a TTL policy → operation |
+| GET | `/operations` | → `{operations}`: index and field changes, oldest first |
+| GET | `/usage?period=` | `60m`, `24h` (the default), `7d` or `30d` → `{period, start, end, granularity, totals, hours}`, each row `{hour, reads, writes, deletes, listenersPeak, connectionsPeak, rulesAllows, rulesDenies, rulesErrors}` |
+
+- `Document` = `{name, path, id, missing, fields?, createTime?, updateTime?}`. `fields` holds values in Firestore's REST form (`{"stringValue": "…"}`). `missing: true` marks a document that does not exist and has subcollections.
+- `index`, `indexConfig`, the fields and the operations have the shapes of Firestore's Admin API.

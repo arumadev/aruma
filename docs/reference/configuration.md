@@ -1,6 +1,6 @@
 # Configuration
 
-Aruma reads an optional YAML file (`--config` or `ARUMA_CONFIG`). Every key can be overridden by an `ARUMA_*` environment variable, and the environment wins over the file. Unknown keys are rejected, so a typo fails loudly. [`aruma.example.yaml`](../../aruma.example.yaml) shows every key with its default.
+Aruma reads an optional YAML file, named with `--config` before the command (`aruma --config aruma.yaml serve`) or in `ARUMA_CONFIG`. Every key can be overridden by an `ARUMA_*` environment variable, and the environment wins over the file. Unknown keys are rejected, so a typo fails loudly. [`aruma.example.yaml`](../../aruma.example.yaml) shows every key with its default.
 
 Check a configuration without starting the server:
 
@@ -15,9 +15,10 @@ aruma config check
 | `ARUMA_DATABASE_URL` | yes | | PostgreSQL connection URL. `pool_max_conns` in it sizes the connection pool; without it the pool holds at most max(16, 4 × CPUs) connections, up to 64, opened on demand. The server logs the size at startup and warns when Postgres's `max_connections` is too low for it, see the [operator guide](../guides/operations.md#6-capacity-descriptors-and-the-database-pool) |
 | `ARUMA_DATABASE_TIMEOUT` | | `15s` | How long a request waits for Postgres, 1s to 10m: for a connection from the pool, then for each statement's answer. Past it the request answers 503 `UNAVAILABLE`, see [Database timeout](#database-timeout) |
 | `ARUMA_PUBLIC_URL` | yes | | The address your SDKs reach, for example `https://aruma.example.com` |
-| `ARUMA_MASTER_KEY` | yes | | 32 random bytes in base64 (`openssl rand -base64 32`). Every other key is derived from it |
+| `ARUMA_MASTER_KEY` | yes | | 32 random bytes in base64 (`openssl rand -base64 32`). Every other key is derived from it. The server does not start when it is not the key the database was encrypted with |
 | `ARUMA_LISTEN` | | `:8080` | The single public entry point |
-| `ARUMA_METRICS_LISTEN` | | `127.0.0.1:9464` | Private address for `/metrics`. The value `-` disables it |
+| `ARUMA_METRICS_LISTEN` | | `127.0.0.1:9464` | Private address for `/metrics` and for the certificate check of the Realtime Database's hosts. The value `-` disables it (`""` in the file) |
+| `ARUMA_LOG_LEVEL` | | `info` | `debug`, `info`, `warn` or `error`. The log is one JSON object per line on standard output |
 | `ARUMA_SIGNUP_OPEN` | | `false` | Let anyone create an account from the console |
 | `ARUMA_PROJECT_DOMAIN` | | host of `public_url` | Base for `authDomain`, container names and service-account emails |
 | `ARUMA_TRUSTED_PROXIES` | | | CIDR ranges or addresses whose `X-Forwarded-For` is believed. On the Document Database they are also the only peers whose `X-Forwarded-Proto: https` lets an admin credential arrive without TLS, see [Document Database](#document-database) |
@@ -26,18 +27,27 @@ aruma config check
 | `ARUMA_MAIL_DEV_MAILBOX` | | `true` if `public_url` is on loopback, otherwise `false` | Development mailbox: Auth emails of projects without SMTP are kept in the console instead of being sent. An SMTP server is configured per project from the console |
 | `ARUMA_MAIL_SMTP_ALLOW_PRIVATE` | | `true` if `public_url` is on loopback, otherwise `false` | Allow an SMTP server on a loopback, private or link-local address (for example Postfix on the same machine). Off by default so the console's SMTP settings cannot reach the server's internal network or the cloud metadata address. Turn it on if your mail relay is local |
 | `ARUMA_RTDB_ENABLED` | | `false` | Turn on the Realtime Database |
-| `ARUMA_RTDB_DOMAIN` | | | Parent domain for database hosts: `https://<project_id>-default-rtdb.<domain>`. Needs a public DNS record, a certificate and a proxy that preserves the host, see the [Realtime Database operator guide](../guides/operations.md). Without a value, databases are served with `?ns=` on `public_url`, for local development only |
+| `ARUMA_RTDB_DOMAIN` | | | Parent domain for database hosts: `https://<project_id>-default-rtdb.<domain>`. Needs a public DNS record, a certificate and a proxy that preserves the host, see the [Realtime Database operator guide](../guides/operations.md#realtime-database). Without a value, databases are served with `?ns=` on `public_url`, for local development only |
+| `ARUMA_RTDB_ALLOWED_ORIGINS` | | | Hosts whose web pages may open a connection, separated by commas (`app.example.com`), besides a database's own host. Empty allows every origin, as Firebase does: credentials travel in messages, not cookies |
+| `ARUMA_RTDB_DEV_OPEN_RULES` | | `false` | Let clients on this machine read and write every Realtime Database, whatever its rules. For local development only: accepted only when `public_url` and `listen` are loopback addresses |
 | `ARUMA_STORAGE_ENABLED` | | `false` | Turn on Cloud Storage for Firebase, see [Storage](#storage) |
 | `ARUMA_STORAGE_DATA_DIR` | with Storage | | Absolute path of the directory that holds the objects' bytes, on a local disk. See the warning under [Storage](#storage) |
 | `ARUMA_STORAGE_GC_GRACE` | | `1m` | How long a file no object points to any more waits before it is deleted, so a read that started before the change still finds it |
 | `ARUMA_DOCUMENTS_ENABLED` | | `false` | Turn on the Document Database (Firestore-compatible), see [Document Database](#document-database) |
-| `ARUMA_DOCUMENTS_DEV_OPEN_RULES` | | `false` | Let clients on this machine read and write every Document Database without admin credentials, until security rules arrive. For local development only: accepted only when `public_url` and `listen` are loopback addresses |
+| `ARUMA_DOCUMENTS_DEV_OPEN_RULES` | | `false` | Let clients on this machine read and write every Document Database past the security rules, without admin credentials. For local development only: accepted only when `public_url` and `listen` are loopback addresses |
 | `ARUMA_DOCUMENTS_DEV_OWNER_TOKEN` | | `false` | Accept the emulators' `Bearer owner` on the Document Database from this machine, as an admin of every project. For local development only: accepted only when `public_url` and `listen` are loopback addresses, see [Document Database](#document-database) |
-| `ARUMA_PG_BIN` | | | Directory of the PostgreSQL tools when they are not on `PATH`. Used by `make dev` |
+| `ARUMA_PG_BIN` | | | Directory of the PostgreSQL 18 tools when they are not on `PATH`: `pg_dump` and `pg_restore` for `aruma backup` and `aruma restore`, `psql` for `make dev`. An environment variable only, with no key in the file |
 
 ## Realtime Database instance
 
-The Realtime Database keeps its listeners in memory, so it runs on one Aruma process per Postgres database. At startup the process takes a session advisory lock (`rtdb.instance`) on a dedicated connection, waiting up to 30 seconds so that a stop-then-start deploy takes over; it waits for the Document Database's lock at the same time, and opens its listener after both. A second process on the same database serves everything else, logs `rtdb: another Aruma instance serves rtdb on this Postgres database`, answers the Realtime Database (and the Document Database, whose lock the first process holds too) with `UNAVAILABLE` and `/readyz` with 503 until the locks are free; it takes them within seconds of the first process stopping. Aruma 0.4 does not take this lock: when you upgrade from 0.4, stop the old process before you start the new one, or both serve the Realtime Database and listeners on one miss the writes made on the other. If the process loses its Postgres session (a restart or failover), it closes its Realtime Database connections and takes the lock again, trying at least every 5 seconds, so it serves again within about 5 seconds of Postgres' return; clients reconnect. In Kubernetes use `strategy: Recreate`, or a rolling update leaves the new pod unready until the old one stops. The connection must reach Postgres itself: a pooler in transaction mode does not keep the lock.
+The Realtime Database keeps its listeners in memory, so it runs on one Aruma process per Postgres database.
+
+- **At startup** the process takes a session advisory lock (`rtdb.instance`) on a dedicated connection, waiting up to 30 seconds so that a stop-then-start deploy takes over. It waits for the Document Database's lock at the same time, and opens its listener after both.
+- **A second process** on the same database and Storage directory waits for the directory's lock and opens no port until it has it. Without Storage it serves everything else and logs `rtdb: another Aruma instance serves rtdb on this Postgres database`. It answers the Realtime Database (and the Document Database, whose lock the first process holds too) with `UNAVAILABLE` and `/readyz` with 503 until the locks are free; it takes them within seconds of the first process stopping.
+- **If the process loses its Postgres session** (a restart or failover), it closes its Realtime Database connections and takes the lock again, trying at least every 5 seconds, so it serves again within about 5 seconds of Postgres' return; clients reconnect.
+- **Upgrading from 0.4:** Aruma 0.4 does not take this lock. Stop the old process before you start the new one, or both serve the Realtime Database and listeners on one miss the writes made on the other.
+- **In Kubernetes** use `strategy: Recreate`, or a rolling update leaves the new pod unready until the old one stops.
+- **The connection must reach Postgres itself:** a pooler in transaction mode does not keep the lock.
 
 ## Realtime Database limits
 
@@ -69,11 +79,25 @@ The public listener's HTTP timeouts, under `server` in the file. They bound ordi
 
 ## Database timeout
 
-`database_timeout` (`ARUMA_DATABASE_TIMEOUT`, default `15s`, 1s to 10m) bounds every call the server makes on its connection pool: the wait for a free connection (and the opening of a new one, unless `connect_timeout` in `database_url` says otherwise), then each statement until its result is read. A Postgres that is frozen rather than down (a paused container, a stalled disk, a network partition that keeps TCP open) answers nothing and closes nothing, so without the bound every request would wait for as long as the freeze lasts. Past it the call fails, its connection is closed, and the request answers what a stopped Postgres gets: 503 `UNAVAILABLE` on Auth, the Document Database (REST and gRPC), the Realtime Database and Storage, which the SDKs retry. The connections that timed out are replaced once Postgres answers again, so the server serves again at once, without a restart. The server also sets `client_connection_check_interval` to 5 seconds on its connections, so that Postgres stops a statement whose caller gave up instead of running it to its end.
+`database_timeout` (`ARUMA_DATABASE_TIMEOUT`, default `15s`, 1s to 10m) bounds every call the server makes on its connection pool: the wait for a free connection (and the opening of a new one, unless `connect_timeout` in `database_url` says otherwise), then each statement until its result is read.
 
-The default sits above the longest statement a request runs on a live server (a Document Database commit bounds its statements at 10 seconds and its lock waits at 5) and well below the 30 seconds after which the SDKs give up on a request themselves. Raise it only if requests fail with 503 while Postgres is up but slow to answer. What runs longer is not bounded by it: Realtime Database WebSockets and Document Database Listen and Write streams last as long as the client stays (each statement they run is bounded), uploads and downloads move bytes on the disk, not through Postgres, and the single-instance locks hold their own connections with their own deadlines. Background work is exempt too, because some of its single statements grow with a project and would otherwise be cancelled at every pass: the purge of a deleted project once its 30 days have passed (a project's Realtime Database rows and Storage objects go in one statement each), retention and housekeeping, Storage's garbage collection and boot-time reconciliation, and the Document Database's index builds, TTL and usage. Its wait for a free connection stays bounded, and while Postgres is frozen such a statement waits for it. `aruma migrate` and `aruma backup` do not use the setting: their statements take as long as they need.
+**Why it exists.** A Postgres that is frozen rather than down (a paused container, a stalled disk, a network partition that keeps TCP open) answers nothing and closes nothing, so without the bound every request would wait for as long as the freeze lasts.
 
-Requests are always bounded, so a single request that makes Postgres work past `database_timeout` fails with 503 even though Postgres is healthy. The largest single statements a request can run are a Realtime Database write that replaces or deletes a large node (one statement deletes every row below it) and the Document Database's commits (each statement bounded at 10 seconds by the commit itself). Measured on a 4-CPU VM with a local SSD: deleting or overwriting a Realtime Database node of 1 million leaves took 0.8 seconds, 2 million 1.4 seconds and 5 million 4.2 seconds, so about 15 seconds is reached near 18 million leaves under one node, far beyond what the default `rtdb.limits.read_rows` lets a client read back. Slower disks or a loaded Postgres lower that figure; raise `database_timeout` if your largest nodes approach it.
+**What happens past it.** The call fails, its connection is closed, and the request answers what a stopped Postgres gets: 503 `UNAVAILABLE` on Auth, the Document Database (REST and gRPC), the Realtime Database and Storage, which the SDKs retry. The connections that timed out are replaced once Postgres answers again, so the server serves again at once, without a restart. The server also sets `client_connection_check_interval` to 5 seconds on its connections, so that Postgres stops a statement whose caller gave up instead of running it to its end.
+
+**When to raise it.** The default sits above the longest statement a request runs on a live server (a Document Database commit bounds its statements at 10 seconds and its lock waits at 5) and well below the 30 seconds after which the SDKs give up on a request themselves. Raise it only if requests fail with 503 while Postgres is up but slow to answer.
+
+**What it does not bound:**
+
+- Realtime Database WebSockets and Document Database Listen and Write streams last as long as the client stays (each statement they run is bounded).
+- Uploads and downloads move bytes on the disk, not through Postgres.
+- The single-instance locks hold their own connections with their own deadlines.
+- Background work is exempt, because some of its single statements grow with a project and would otherwise be cancelled at every pass: the purge of a deleted project once its 30 days have passed (a project's Realtime Database rows and Storage objects go in one statement each), retention and housekeeping, Storage's garbage collection and boot-time reconciliation, and the Document Database's index builds, TTL and usage. Its wait for a free connection stays bounded, and while Postgres is frozen such a statement waits for it.
+- `aruma migrate` and `aruma backup` do not use the setting: their statements take as long as they need.
+
+**Very large writes.** Requests are always bounded, so a single request that makes Postgres work past `database_timeout` fails with 503 even though Postgres is healthy. The largest single statements a request can run are a Realtime Database write that replaces or deletes a large node (one statement deletes every row below it) and the Document Database's commits (each statement bounded at 10 seconds by the commit itself).
+
+Measured on a 4-CPU VM with a local SSD: deleting or overwriting a Realtime Database node of 1 million leaves took 0.8 seconds, 2 million 1.4 seconds and 5 million 4.2 seconds, so about 15 seconds is reached near 18 million leaves under one node, far beyond what the default `rtdb.limits.read_rows` lets a client read back. Slower disks or a loaded Postgres lower that figure; raise `database_timeout` if your largest nodes approach it.
 
 ## Auth rate limits
 
@@ -95,7 +119,7 @@ Storage is off by default. Turn it on with `storage.enabled: true` and give it `
 > **`data_dir` warning.** The directory holds the bytes, and the database only what points to them, so the two belong together:
 > - Use a local file system. NFS and other shared file systems are not supported: one server owns the directory under an exclusive lock.
 > - Mount the disk before Aruma starts (systemd `RequiresMountsFor=<data_dir>`). Aruma refuses to start on an empty directory when its database expects files there, so an unmounted disk stops the server instead of losing uploads.
-> - The directory is bound to one database. Back up both with one command, `aruma backup --out aruma.dump --storage-out aruma-storage.tar.gz`, while the server runs, and restore both together (the [operations guide](../guides/operations.md#docker) shows how). A copy of the directory made some other way while the server runs can miss files the dump names: files of overwritten and deleted objects are deleted `gc_grace` later.
+> - The directory is bound to one database. Back up both with one command, `aruma backup --out aruma.dump --storage-out aruma-storage.tar.gz`, while the server runs, and restore both together (the [operations guide](../guides/operations.md#backup-and-restore) shows how). A copy of the directory made some other way while the server runs can miss files the dump names: files of overwritten and deleted objects are deleted `gc_grace` later.
 > - Replace a running server by stopping it first. In Kubernetes use `strategy: Recreate`; a rolling update waits on the lock.
 > - Off loopback, serve Storage over https. Aruma logs a warning at startup when it runs on plain http.
 
@@ -226,7 +250,7 @@ Three tables are kept for a configurable number of days, under `retention` in th
 | Key | Variable | Default | Table |
 |---|---|---|---|
 | `auth_audit_days` | `ARUMA_RETENTION_AUTH_AUDIT_DAYS` | `90` | `auth.audit`: a row per sign-in attempt (successful or denied), per email action code and per session cookie issued. Nothing in the server reads it; it is there for your own queries |
-| `control_audit_days` | `ARUMA_RETENTION_CONTROL_AUDIT_DAYS` | `90` | `control.audit_log`: administrative actions from the console and the Management API, shown on the audit log pages. At least `7`: the database itself refuses to delete a row younger than seven days, or to change any row |
+| `control_audit_days` | `ARUMA_RETENTION_CONTROL_AUDIT_DAYS` | `90` | `control.audit_log`: administrative actions from the console and the Management API, shown on the audit log pages ([what it holds](console-api.md#projects)). At least `7`: the database itself refuses to delete a row younger than seven days, or to change any row |
 | `events_days` | `ARUMA_RETENTION_EVENTS_DAYS` | `30` | `events.changes`: the shared change log, a row per account created. Nothing in the server reads it yet |
 
 Credentials and temporary rows go a fixed time after they stop working, with no setting:

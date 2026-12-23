@@ -458,6 +458,18 @@ func TestUpdateAppliesChildrenInKeyOrder(t *testing.T) {
 	}
 }
 
+// An update is one JSON object: anything after it makes the whole body invalid, as for a set.
+func TestParseUpdateRefusesTrailingData(t *testing.T) {
+	for _, data := range []string{`{"a":1} x`, `{"a":1}{"b":2}`, `{"a":1}}`} {
+		if _, err := ParseUpdate(nil, json.RawMessage(data), 1<<20); !errors.Is(err, ErrInvalidData) {
+			t.Errorf("%s: %v, want %v", data, err, ErrInvalidData)
+		}
+	}
+	if _, err := ParseUpdate(nil, json.RawMessage(" {\"a\":1}\n"), 1<<20); err != nil {
+		t.Errorf("white space around the object: %v", err)
+	}
+}
+
 func TestOnDisconnectCountsTowardTheWriteRate(t *testing.T) {
 	now := time.UnixMilli(testNow)
 	lim := DefaultLimits
@@ -711,5 +723,42 @@ func TestIdleWriterRetires(t *testing.T) {
 	}
 	if got, _ := get(b, "/x"); got != "1" {
 		t.Errorf("data after restart: %s", got)
+	}
+}
+
+// Priorities set by path, against what the emulator 4.11.2 answers and stores.
+func TestPriorityWrites(t *testing.T) {
+	s := newTestService(t, newMemStore(), Options{})
+	a := open(t, s, "chat-app-default-rtdb", admin)
+	for _, c := range []struct {
+		before, path, data string
+		want               error
+		after              string
+	}{
+		{`{"x":{"y":1}}`, "/x", `{".priority":4,"z":2}`, nil, `{"x":{".priority":4,"y":1,"z":2}}`},
+		{`{"x":5}`, "/x", `{".priority":4}`, nil, `{"x":{".value":5,".priority":4}}`},
+		{`{"x":5}`, "/", `{".priority":4}`, nil, `{".priority":4,"x":5}`},
+		// The update empties x on the way: its priority stays all the same.
+		{`{"x":{"y":1}}`, "/", `{"x/.priority":8,"x/y":null,"x/z":1}`, nil, `{"x":{".priority":8,"z":1}}`},
+		// A node that is not there has no priority to set, and nothing else is written.
+		{`{"x":5}`, "/", `{"no/.priority":1,"x":6}`, ErrNoNode, `{"x":5}`},
+		{`{"x":5}`, "/", `{"no/.priority":1,"no/y":6}`, ErrNoNode, `{"x":5}`},
+		{`{"x":5}`, "/", `{"no/.priority":null,"x":6}`, nil, `{"x":6}`},
+	} {
+		if _, err := set(a, "/", c.before, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := update(a, c.path, c.data); !errors.Is(err, c.want) {
+			t.Errorf("update %s %s: %v, want %v", c.path, c.data, err, c.want)
+		}
+		if got, _ := get(a, "/"); got != c.after {
+			t.Errorf("update %s %s left %s, want %s", c.path, c.data, got, c.after)
+		}
+	}
+	if _, err := set(a, "/no/.priority", `1`, nil); !errors.Is(err, ErrNoNode) {
+		t.Errorf("set of a missing node's priority: %v", err)
+	}
+	if _, err := set(a, "/no/.priority", `null`, nil); err != nil {
+		t.Errorf("clearing a missing node's priority: %v", err)
 	}
 }

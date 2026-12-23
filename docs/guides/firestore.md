@@ -53,7 +53,7 @@ Three things to know before you write code:
 
 - **Rules start closed.** Every project begins with `allow read, write: if false;` until you publish rules. Clients cannot read or write anything before that. See [Rules](#rules).
 - **One server process per Postgres database.** A second process on the same database answers the Document Database with `UNAVAILABLE`. Connect Aruma to Postgres directly, not through a pooler in transaction mode.
-- **gRPC needs HTTP/2 end to end.** Behind a TLS proxy, the proxy must speak HTTP/2 without TLS (h2c) to Aruma. In Caddy, use `transport http { versions h2c 2 }`. A proxy that falls back to HTTP/1.1 breaks the listeners.
+- **gRPC needs HTTP/2 end to end.** Behind a TLS proxy, the proxy must speak HTTP/2 without TLS (h2c) to Aruma. In Caddy, use `transport http { versions h2c 2 }`. A proxy that falls back to HTTP/1.1 breaks the listeners. [Operations](operations.md#the-reverse-proxy) has complete files for Caddy and nginx.
 
 For local development only, `documents.dev_open_rules: true` lets clients on your machine read and write every database without rules. The server accepts it only when `public_url` and `listen` are loopback addresses. Do not use it for anything else.
 

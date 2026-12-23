@@ -105,6 +105,8 @@ func newUID() string {
 	return string(b)
 }
 
+// normalizeEmail checks an address and returns it in lower case, as Firebase stores and returns
+// it: security rules and apps compare the token's email with what they stored.
 func normalizeEmail(raw string) (string, bool) {
 	e := strings.TrimSpace(raw)
 	if e == "" || len(e) > 254 {
@@ -114,15 +116,18 @@ func normalizeEmail(raw string) (string, bool) {
 	if err != nil || addr.Address != e || !strings.Contains(e[strings.LastIndex(e, "@"):], ".") {
 		return "", false
 	}
-	return e, true
+	return strings.ToLower(e), true
 }
 
-func validDisplayName(s string) bool { return utf8.ValidString(s) && utf8.RuneCountInString(s) <= 256 }
+// storable reports whether Postgres can hold s as text: valid UTF-8 without NUL.
+func storable(s string) bool { return utf8.ValidString(s) && !strings.Contains(s, "\x00") }
+
+func validDisplayName(s string) bool { return storable(s) && utf8.RuneCountInString(s) <= 256 }
 
 // validPhotoURL bounds the photo URL and nothing more: Identity Toolkit stores whatever string
 // the app sends, and the web SDK's own integration tests set "photo-url" and read it back. The
 // 2048-byte bound is Aruma's.
-func validPhotoURL(s string) bool { return utf8.ValidString(s) && len(s) <= 2048 }
+func validPhotoURL(s string) bool { return storable(s) && len(s) <= 2048 }
 
 // reservedClaims may not be set as custom claims (Firebase's list).
 var reservedClaims = map[string]bool{
@@ -152,28 +157,33 @@ func validClaims(raw json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 	var all any
-	if decodeNumbers(raw, &all) != nil || !finiteNumbers(all) {
+	if decodeNumbers(raw, &all) != nil || !storableJSON(all) {
 		return nil, ErrInvalidClaims
 	}
-	compact, _ := json.Marshal(m)
+	// Written again from the decoded value: numbers keep their text, and a lone surrogate, which
+	// jsonb refuses, has become U+FFFD.
+	compact, _ := json.Marshal(all)
 	return compact, nil
 }
 
-// finiteNumbers reports whether every number in a decoded JSON value is a finite double.
-func finiteNumbers(v any) bool {
+// storableJSON reports whether every number in a decoded JSON value is a finite double, and
+// every key and string text that jsonb can hold.
+func storableJSON(v any) bool {
 	switch x := v.(type) {
+	case string:
+		return storable(x)
 	case json.Number:
 		f, err := strconv.ParseFloat(string(x), 64)
 		return err == nil && !math.IsInf(f, 0)
 	case map[string]any:
-		for _, e := range x {
-			if !finiteNumbers(e) {
+		for k, e := range x {
+			if !storable(k) || !storableJSON(e) {
 				return false
 			}
 		}
 	case []any:
 		for _, e := range x {
-			if !finiteNumbers(e) {
+			if !storableJSON(e) {
 				return false
 			}
 		}

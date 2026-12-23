@@ -73,6 +73,29 @@ func (q *Queries) DeleteAll(ctx context.Context, databaseID int64) error {
 	return err
 }
 
+const deleteBelow = `-- name: DeleteBelow :exec
+DELETE FROM rtdb.nodes AS gone WHERE gone.database_id = $1 AND gone.path = ANY (ARRAY(
+    SELECT below.path FROM unnest($2::text[]) AS top (path), LATERAL (
+        SELECT n.path FROM rtdb.nodes AS n
+        WHERE n.database_id = $1 AND n.path >= top.path || '/' AND n.path < top.path || '0'
+        OFFSET 0
+    ) AS below
+))
+`
+
+type DeleteBelowParams struct {
+	DatabaseID int64
+	Paths      []string
+}
+
+// The rows below paths, each a range as in ReadSubtree. OFFSET 0 keeps the planner from joining
+// the ranges with every row of the database, which it did until the table was analyzed.
+// scope: global — database_id comes from EnsureDatabase, which filters on project_number.
+func (q *Queries) DeleteBelow(ctx context.Context, arg DeleteBelowParams) error {
+	_, err := q.db.Exec(ctx, deleteBelow, arg.DatabaseID, arg.Paths)
+	return err
+}
+
 const deleteRow = `-- name: DeleteRow :exec
 DELETE FROM rtdb.nodes WHERE database_id = $1 AND path = $2
 `
@@ -85,6 +108,22 @@ type DeleteRowParams struct {
 // scope: global — database_id comes from EnsureDatabase, which filters on project_number.
 func (q *Queries) DeleteRow(ctx context.Context, arg DeleteRowParams) error {
 	_, err := q.db.Exec(ctx, deleteRow, arg.DatabaseID, arg.Path)
+	return err
+}
+
+const deleteRows = `-- name: DeleteRows :exec
+DELETE FROM rtdb.nodes WHERE database_id = $1 AND path = ANY ($2::text[])
+`
+
+type DeleteRowsParams struct {
+	DatabaseID int64
+	Paths      []string
+}
+
+// The rows at paths themselves.
+// scope: global — database_id comes from EnsureDatabase, which filters on project_number.
+func (q *Queries) DeleteRows(ctx context.Context, arg DeleteRowsParams) error {
+	_, err := q.db.Exec(ctx, deleteRows, arg.DatabaseID, arg.Paths)
 	return err
 }
 

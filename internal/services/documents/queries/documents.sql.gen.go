@@ -41,6 +41,17 @@ type GetDocumentsRow struct {
 //
 // Keys are cut (migration documents/00001): a bound is cut to its stored form and the whole name,
 // name, filters exactly; core orders rows that share a cut prefix by name.
+//
+// The pages (here and in query.sql) are written so that the one plan worth having, a walk of one
+// index in name order that stops at the page's end, does not depend on statistics: a database
+// that was just loaded has none, and a session keeps the generic plan it made when the tables
+// were small.
+//   - A scope is a row comparison on (its hash, name_key) and the page is in that order, which
+//     only the scope's own index has. With an equality on the hash, the primary key has the
+//     order too, and was chosen where one collection held most of the documents: a page at the
+//     collection's end then read all that follows it in the database.
+//   - A read at a read_time orders and bounds each side of its UNION ALL: ordered outside
+//     alone, every page read and sorted the rest of the collection.
 func (q *Queries) GetDocuments(ctx context.Context, arg GetDocumentsParams) ([]GetDocumentsRow, error) {
 	rows, err := q.db.Query(ctx, getDocuments, arg.NameKeys, arg.ProjectNumber, arg.DatabaseID)
 	if err != nil {
@@ -145,9 +156,9 @@ LEFT JOIN LATERAL (
     SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
     FROM documents.documents d
     WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-        AND d.parent_hash = $1 AND d.parent = $2 AND d.collection_id = $3
-        AND d.name_key >= $4 AND d.name > $5
-    ORDER BY d.name_key
+        AND (d.parent_hash, d.name_key) >= ($1::bytea, $2::bytea) AND d.parent_hash <= $1::bytea
+        AND d.parent = $3 AND d.collection_id = $4 AND d.name > $5
+    ORDER BY d.parent_hash, d.name_key
     LIMIT $6
 ) x ON true
 WHERE s.project_number = $7 AND s.database_id = $8
@@ -156,9 +167,9 @@ ORDER BY x.name_key
 
 type ListCollectionParams struct {
 	ParentHash    []byte
+	Lo            []byte
 	Parent        []byte
 	CollectionID  string
-	Lo            []byte
 	After         []byte
 	RowLimit      int32
 	ProjectNumber int64
@@ -178,9 +189,9 @@ type ListCollectionRow struct {
 func (q *Queries) ListCollection(ctx context.Context, arg ListCollectionParams) ([]ListCollectionRow, error) {
 	rows, err := q.db.Query(ctx, listCollection,
 		arg.ParentHash,
+		arg.Lo,
 		arg.Parent,
 		arg.CollectionID,
-		arg.Lo,
 		arg.After,
 		arg.RowLimit,
 		arg.ProjectNumber,
@@ -218,18 +229,23 @@ FROM documents.sequencer s
 JOIN documents.databases b ON b.project_number = s.project_number AND b.database_id = s.database_id
 LEFT JOIN LATERAL (
     SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time FROM (
-        SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-        FROM documents.documents d
-        WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-            AND d.parent_hash = $1 AND d.parent = $2 AND d.collection_id = $3
-            AND d.name_key >= $4 AND d.name > $5 AND d.update_time <= $6::timestamptz
+        (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+         FROM documents.documents d
+         WHERE d.project_number = s.project_number AND d.database_id = s.database_id
+             AND (d.parent_hash, d.name_key) >= ($1::bytea, $2::bytea) AND d.parent_hash <= $1::bytea
+             AND d.parent = $3 AND d.collection_id = $4 AND d.name > $5
+             AND d.update_time <= $6::timestamptz
+         ORDER BY d.parent_hash, d.name_key
+         LIMIT $7)
         UNION ALL
-        SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-        FROM documents.versions v
-        WHERE v.project_number = s.project_number AND v.database_id = s.database_id
-            AND v.parent_hash = $1 AND v.parent = $2 AND v.collection_id = $3
-            AND v.name_key >= $4 AND v.name > $5
-            AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+        (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+         FROM documents.versions v
+         WHERE v.project_number = s.project_number AND v.database_id = s.database_id
+             AND (v.parent_hash, v.name_key) >= ($1::bytea, $2::bytea) AND v.parent_hash <= $1::bytea
+             AND v.parent = $3 AND v.collection_id = $4 AND v.name > $5
+             AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+         ORDER BY v.parent_hash, v.name_key
+         LIMIT $7)
     ) y
     ORDER BY y.name_key
     LIMIT $7
@@ -240,9 +256,9 @@ ORDER BY x.name_key
 
 type ListCollectionAtParams struct {
 	ParentHash    []byte
+	Lo            []byte
 	Parent        []byte
 	CollectionID  string
-	Lo            []byte
 	After         []byte
 	ReadTime      time.Time
 	RowLimit      int32
@@ -263,9 +279,9 @@ type ListCollectionAtRow struct {
 func (q *Queries) ListCollectionAt(ctx context.Context, arg ListCollectionAtParams) ([]ListCollectionAtRow, error) {
 	rows, err := q.db.Query(ctx, listCollectionAt,
 		arg.ParentHash,
+		arg.Lo,
 		arg.Parent,
 		arg.CollectionID,
-		arg.Lo,
 		arg.After,
 		arg.ReadTime,
 		arg.RowLimit,
@@ -455,17 +471,21 @@ WITH RECURSIVE s AS (
     WHERE q.project_number = $1 AND q.database_id = $2
 ), walk AS (
     (SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time, 1 AS step FROM (
-        SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-        FROM documents.documents d
-        WHERE d.project_number = $1 AND d.database_id = $2
-            AND d.name_key >= $3 AND d.name_key < $4 AND d.name >= $5
-            AND d.update_time <= $6::timestamptz
+        (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+         FROM documents.documents d
+         WHERE d.project_number = $1 AND d.database_id = $2
+             AND d.name_key >= $3 AND d.name_key < $4 AND d.name >= $5
+             AND d.update_time <= $6::timestamptz
+         ORDER BY d.name_key
+         LIMIT 1)
         UNION ALL
-        SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-        FROM documents.versions v
-        WHERE v.project_number = $1 AND v.database_id = $2
-            AND v.name_key >= $3 AND v.name_key < $4 AND v.name >= $5
-            AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+        (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+         FROM documents.versions v
+         WHERE v.project_number = $1 AND v.database_id = $2
+             AND v.name_key >= $3 AND v.name_key < $4 AND v.name >= $5
+             AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+         ORDER BY v.name_key
+         LIMIT 1)
     ) y
     ORDER BY y.name_key
     LIMIT 1)
@@ -474,17 +494,21 @@ WITH RECURSIVE s AS (
     FROM walk w
     CROSS JOIN LATERAL (
         SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time FROM (
-            SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-            FROM documents.documents d
-            WHERE d.project_number = $1 AND d.database_id = $2
-                AND d.name_key >= documents.child_skip(w.name, $7::integer) AND d.name_key < $4
-                AND d.update_time <= $6::timestamptz
+            (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+             FROM documents.documents d
+             WHERE d.project_number = $1 AND d.database_id = $2
+                 AND d.name_key >= documents.child_skip(w.name, $7::integer) AND d.name_key < $4
+                 AND d.update_time <= $6::timestamptz
+             ORDER BY d.name_key
+             LIMIT 1)
             UNION ALL
-            SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-            FROM documents.versions v
-            WHERE v.project_number = $1 AND v.database_id = $2
-                AND v.name_key >= documents.child_skip(w.name, $7::integer) AND v.name_key < $4
-                AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+            (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+             FROM documents.versions v
+             WHERE v.project_number = $1 AND v.database_id = $2
+                 AND v.name_key >= documents.child_skip(w.name, $7::integer) AND v.name_key < $4
+                 AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+             ORDER BY v.name_key
+             LIMIT 1)
         ) y
         ORDER BY y.name_key
         LIMIT 1

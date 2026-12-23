@@ -57,7 +57,8 @@ var xactStatusOf func(ctx context.Context, xid string) (string, error)
 //
 // It inserts with DO NOTHING (alone under ifGenerationMatch=0, so a second create fails with
 // 412), and on a conflict locks the row (FOR UPDATE), checks the preconditions on it and
-// replaces it. A missing row after the conflict is a delete that committed in between: the insert
+// replaces it. The rules decide again there when the row is not the one they saw (recheck). A
+// missing row after the conflict is a delete that committed in between: the insert
 // runs again, a bounded number of times, never 412. An error it returns other than
 // errCommitUnknown left nothing visible.
 func (s *Service) commitObject(ctx context.Context, w objectWrite) (Object, error) {
@@ -153,7 +154,7 @@ func (s *Service) writeObjectRow(ctx context.Context, q *queries.Queries, w obje
 			})
 			switch {
 			case err == nil:
-				return row, nil, nil
+				return row, nil, s.recheck(w.bucket, w.ruled, nil)
 			case !errors.Is(err, pgx.ErrNoRows):
 				return queries.StorageObject{}, nil, fmt.Errorf("%w: insert the object: %w", ErrUnavailable, err)
 			case w.pre.IfGenerationMatch != nil:
@@ -172,6 +173,9 @@ func (s *Service) writeObjectRow(ctx context.Context, q *queries.Queries, w obje
 			return queries.StorageObject{}, nil, fmt.Errorf("%w: lock the object: %w", ErrUnavailable, err)
 		}
 		if err := checkRowPreconditions(w.pre, &old); err != nil {
+			return queries.StorageObject{}, nil, err
+		}
+		if err := s.recheck(w.bucket, w.ruled, &old); err != nil {
 			return queries.StorageObject{}, nil, err
 		}
 		row, err := q.ReplaceObject(ctx, queries.ReplaceObjectParams{

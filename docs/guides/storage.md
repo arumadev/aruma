@@ -1,6 +1,6 @@
 # Connecting your app to Aruma Cloud Storage
 
-Your app keeps the official Firebase Storage SDKs. Aruma serves the same API under its own host. The Storage SDKs have Google's host compiled in, so each platform needs one small build-time step that points them at your server. After that, `getDownloadURL()` returns a link on Aruma, and the app code does not change. This guide is for people who use Cloud Storage for Firebase and are moving their app to Aruma. For all the differences and limits, see [compatibility](../reference/compatibility.md#cloud-storage) and [known differences](../reference/known-differences.md#cloud-storage).
+Your app keeps the official Firebase Storage SDKs. Aruma serves the same API under its own host. The Storage SDKs have Google's host compiled in, so each platform needs one small build-time step that points them at your server. After that, `getDownloadURL()` returns a link on Aruma, and the app code does not change, apart from one helper call in Flutter. This guide is for people who use Cloud Storage for Firebase and are moving their app to Aruma. For all the differences and limits, see [compatibility](../reference/compatibility.md#cloud-storage) and [known differences](../reference/known-differences.md#cloud-storage).
 
 ## What works
 
@@ -25,7 +25,7 @@ storage:
 
 The same keys are `ARUMA_STORAGE_ENABLED` and `ARUMA_STORAGE_DATA_DIR`. The server does not start with Storage on and no absolute `data_dir`. Restart Aruma after the change.
 
-- **Where files live.** The bytes are files under `data_dir`. Everything that points to them (names, metadata, download tokens, upload sessions) is in PostgreSQL. Keep the two together: mount the disk before Aruma starts, and back them up together with `aruma backup --storage-out` (see [operations](operations.md#docker)). See the `data_dir` warning in [configuration](../reference/configuration.md#storage).
+- **Where files live.** The bytes are files under `data_dir`. Everything that points to them (names, metadata, download tokens, upload sessions) is in PostgreSQL. Keep the two together: mount the disk before Aruma starts, and back them up together with `aruma backup --storage-out` (see [operations](operations.md#backup-and-restore)). See the `data_dir` warning in [configuration](../reference/configuration.md#storage).
 - **Use https.** Off loopback, serve Storage over https. Aruma logs a warning at startup when it runs on plain `http`.
 - **Without it,** the dashboard's Cloud Storage pages say "Cloud Storage is off on this server".
 

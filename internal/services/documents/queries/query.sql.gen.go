@@ -10,6 +10,250 @@ import (
 	"time"
 )
 
+const countCollection = `-- name: CountCollection :one
+
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.parent_hash, d.name_key) >= ($3::bytea, $4::bytea) AND d.parent_hash <= $3::bytea
+    ORDER BY d.parent_hash, d.name_key
+    LIMIT $5
+) x
+`
+
+type CountCollectionParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	ParentHash    []byte
+	Lo            []byte
+	RowLimit      int32
+}
+
+type CountCollectionRow struct {
+	N    int64
+	Last []byte
+}
+
+// The counts of a query without a filter (core/count.go): a page of a scope's names is counted
+// from the scope's index alone, with no document read, so that where the visibility map has a
+// table's pages (after a vacuum) the table is not read either. The rows are therefore matched on
+// the SHA-256 of the scope alone, and not again on parent and collection_id, which the index does
+// not hold. last is the page's last name_key, NULL when it is empty: the next page starts past
+// it. A caller at a read_time counts both tables in one snapshot.
+func (q *Queries) CountCollection(ctx context.Context, arg CountCollectionParams) (CountCollectionRow, error) {
+	row := q.db.QueryRow(ctx, countCollection,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.ParentHash,
+		arg.Lo,
+		arg.RowLimit,
+	)
+	var i CountCollectionRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countCollectionAt = `-- name: CountCollectionAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.parent_hash, d.name_key) >= ($3::bytea, $4::bytea) AND d.parent_hash <= $3::bytea
+        AND d.update_time <= $5::timestamptz
+    ORDER BY d.parent_hash, d.name_key
+    LIMIT $6
+) x
+`
+
+type CountCollectionAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	ParentHash    []byte
+	Lo            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountCollectionAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountCollectionAt(ctx context.Context, arg CountCollectionAtParams) (CountCollectionAtRow, error) {
+	row := q.db.QueryRow(ctx, countCollectionAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.ParentHash,
+		arg.Lo,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountCollectionAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countCollectionVersionsAt = `-- name: CountCollectionVersionsAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT v.name_key FROM documents.versions v
+    WHERE v.project_number = $1 AND v.database_id = $2
+        AND (v.parent_hash, v.name_key) >= ($3::bytea, $4::bytea) AND v.parent_hash <= $3::bytea
+        AND v.begin_time <= $5::timestamptz AND v.end_time > $5::timestamptz
+    ORDER BY v.parent_hash, v.name_key
+    LIMIT $6
+) x
+`
+
+type CountCollectionVersionsAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	ParentHash    []byte
+	Lo            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountCollectionVersionsAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountCollectionVersionsAt(ctx context.Context, arg CountCollectionVersionsAtParams) (CountCollectionVersionsAtRow, error) {
+	row := q.db.QueryRow(ctx, countCollectionVersionsAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.ParentHash,
+		arg.Lo,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountCollectionVersionsAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countGroup = `-- name: CountGroup :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.cg_hash, d.name_key) >= ($3::bytea, $4::bytea)
+        AND (d.cg_hash, d.name_key) < ($3::bytea, $5::bytea)
+    ORDER BY d.cg_hash, d.name_key
+    LIMIT $6
+) x
+`
+
+type CountGroupParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	CgHash        []byte
+	Lo            []byte
+	Hi            []byte
+	RowLimit      int32
+}
+
+type CountGroupRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountGroup(ctx context.Context, arg CountGroupParams) (CountGroupRow, error) {
+	row := q.db.QueryRow(ctx, countGroup,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.CgHash,
+		arg.Lo,
+		arg.Hi,
+		arg.RowLimit,
+	)
+	var i CountGroupRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countGroupAt = `-- name: CountGroupAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT d.name_key FROM documents.documents d
+    WHERE d.project_number = $1 AND d.database_id = $2
+        AND (d.cg_hash, d.name_key) >= ($3::bytea, $4::bytea)
+        AND (d.cg_hash, d.name_key) < ($3::bytea, $5::bytea)
+        AND d.update_time <= $6::timestamptz
+    ORDER BY d.cg_hash, d.name_key
+    LIMIT $7
+) x
+`
+
+type CountGroupAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	CgHash        []byte
+	Lo            []byte
+	Hi            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountGroupAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountGroupAt(ctx context.Context, arg CountGroupAtParams) (CountGroupAtRow, error) {
+	row := q.db.QueryRow(ctx, countGroupAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.CgHash,
+		arg.Lo,
+		arg.Hi,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountGroupAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
+const countGroupVersionsAt = `-- name: CountGroupVersionsAt :one
+SELECT count(*) AS n, max(x.name_key)::bytea AS last FROM (
+    SELECT v.name_key FROM documents.versions v
+    WHERE v.project_number = $1 AND v.database_id = $2
+        AND (v.cg_hash, v.name_key) >= ($3::bytea, $4::bytea)
+        AND (v.cg_hash, v.name_key) < ($3::bytea, $5::bytea)
+        AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+    ORDER BY v.cg_hash, v.name_key
+    LIMIT $7
+) x
+`
+
+type CountGroupVersionsAtParams struct {
+	ProjectNumber int64
+	DatabaseID    string
+	CgHash        []byte
+	Lo            []byte
+	Hi            []byte
+	ReadTime      time.Time
+	RowLimit      int32
+}
+
+type CountGroupVersionsAtRow struct {
+	N    int64
+	Last []byte
+}
+
+func (q *Queries) CountGroupVersionsAt(ctx context.Context, arg CountGroupVersionsAtParams) (CountGroupVersionsAtRow, error) {
+	row := q.db.QueryRow(ctx, countGroupVersionsAt,
+		arg.ProjectNumber,
+		arg.DatabaseID,
+		arg.CgHash,
+		arg.Lo,
+		arg.Hi,
+		arg.ReadTime,
+		arg.RowLimit,
+	)
+	var i CountGroupVersionsAtRow
+	err := row.Scan(&i.N, &i.Last)
+	return i, err
+}
+
 const scanGroup = `-- name: ScanGroup :many
 SELECT s.seq, s.last_ts, x.name, x.doc, x.create_time, x.update_time
 FROM documents.sequencer s
@@ -17,9 +261,10 @@ LEFT JOIN LATERAL (
     SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
     FROM documents.documents d
     WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-        AND d.cg_hash = $1 AND d.collection_id = $2
-        AND d.name_key >= $3 AND d.name_key < $4 AND d.name > $5
-    ORDER BY d.name_key
+        AND (d.cg_hash, d.name_key) >= ($1::bytea, $2::bytea)
+        AND (d.cg_hash, d.name_key) < ($1::bytea, $3::bytea)
+        AND d.collection_id = $4 AND d.name > $5
+    ORDER BY d.cg_hash, d.name_key
     LIMIT $6
 ) x ON true
 WHERE s.project_number = $7 AND s.database_id = $8
@@ -28,9 +273,9 @@ ORDER BY x.name_key
 
 type ScanGroupParams struct {
 	CgHash        []byte
-	CollectionID  string
 	Lo            []byte
 	Hi            []byte
+	CollectionID  string
 	After         []byte
 	RowLimit      int32
 	ProjectNumber int64
@@ -49,9 +294,9 @@ type ScanGroupRow struct {
 func (q *Queries) ScanGroup(ctx context.Context, arg ScanGroupParams) ([]ScanGroupRow, error) {
 	rows, err := q.db.Query(ctx, scanGroup,
 		arg.CgHash,
-		arg.CollectionID,
 		arg.Lo,
 		arg.Hi,
+		arg.CollectionID,
 		arg.After,
 		arg.RowLimit,
 		arg.ProjectNumber,
@@ -89,19 +334,24 @@ FROM documents.sequencer s
 JOIN documents.databases b ON b.project_number = s.project_number AND b.database_id = s.database_id
 LEFT JOIN LATERAL (
     SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time FROM (
-        SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-        FROM documents.documents d
-        WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-            AND d.cg_hash = $1 AND d.collection_id = $2
-            AND d.name_key >= $3 AND d.name_key < $4 AND d.name > $5
-            AND d.update_time <= $6::timestamptz
+        (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+         FROM documents.documents d
+         WHERE d.project_number = s.project_number AND d.database_id = s.database_id
+             AND (d.cg_hash, d.name_key) >= ($1::bytea, $2::bytea)
+             AND (d.cg_hash, d.name_key) < ($1::bytea, $3::bytea)
+             AND d.collection_id = $4 AND d.name > $5 AND d.update_time <= $6::timestamptz
+         ORDER BY d.cg_hash, d.name_key
+         LIMIT $7)
         UNION ALL
-        SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-        FROM documents.versions v
-        WHERE v.project_number = s.project_number AND v.database_id = s.database_id
-            AND v.cg_hash = $1 AND v.collection_id = $2
-            AND v.name_key >= $3 AND v.name_key < $4 AND v.name > $5
-            AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+        (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+         FROM documents.versions v
+         WHERE v.project_number = s.project_number AND v.database_id = s.database_id
+             AND (v.cg_hash, v.name_key) >= ($1::bytea, $2::bytea)
+             AND (v.cg_hash, v.name_key) < ($1::bytea, $3::bytea)
+             AND v.collection_id = $4 AND v.name > $5
+             AND v.begin_time <= $6::timestamptz AND v.end_time > $6::timestamptz
+         ORDER BY v.cg_hash, v.name_key
+         LIMIT $7)
     ) y
     ORDER BY y.name_key
     LIMIT $7
@@ -112,9 +362,9 @@ ORDER BY x.name_key
 
 type ScanGroupAtParams struct {
 	CgHash        []byte
-	CollectionID  string
 	Lo            []byte
 	Hi            []byte
+	CollectionID  string
 	After         []byte
 	ReadTime      time.Time
 	RowLimit      int32
@@ -135,9 +385,9 @@ type ScanGroupAtRow struct {
 func (q *Queries) ScanGroupAt(ctx context.Context, arg ScanGroupAtParams) ([]ScanGroupAtRow, error) {
 	rows, err := q.db.Query(ctx, scanGroupAt,
 		arg.CgHash,
-		arg.CollectionID,
 		arg.Lo,
 		arg.Hi,
+		arg.CollectionID,
 		arg.After,
 		arg.ReadTime,
 		arg.RowLimit,
@@ -208,7 +458,8 @@ type ScanRangeRow struct {
 // (a kindless all-descendants query) or of one collection id (a collection group query), in
 // name key order, at the latest or at a read_time as documents.sql's reads are. lo and hi
 // bound the stored name_key, after the whole name; core orders rows that share a cut prefix by
-// name and drops those outside the parent by the whole name.
+// name and drops those outside the parent by the whole name. How the pages are written, and why,
+// is in documents.sql.
 func (q *Queries) ScanRange(ctx context.Context, arg ScanRangeParams) ([]ScanRangeRow, error) {
 	rows, err := q.db.Query(ctx, scanRange,
 		arg.Lo,
@@ -250,17 +501,21 @@ FROM documents.sequencer s
 JOIN documents.databases b ON b.project_number = s.project_number AND b.database_id = s.database_id
 LEFT JOIN LATERAL (
     SELECT y.name_key, y.name, y.doc, y.create_time, y.update_time FROM (
-        SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
-        FROM documents.documents d
-        WHERE d.project_number = s.project_number AND d.database_id = s.database_id
-            AND d.name_key >= $1 AND d.name_key < $2 AND d.name > $3
-            AND d.update_time <= $4::timestamptz
+        (SELECT d.name_key, d.name, d.doc, d.create_time, d.update_time
+         FROM documents.documents d
+         WHERE d.project_number = s.project_number AND d.database_id = s.database_id
+             AND d.name_key >= $1 AND d.name_key < $2 AND d.name > $3
+             AND d.update_time <= $4::timestamptz
+         ORDER BY d.name_key
+         LIMIT $5)
         UNION ALL
-        SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
-        FROM documents.versions v
-        WHERE v.project_number = s.project_number AND v.database_id = s.database_id
-            AND v.name_key >= $1 AND v.name_key < $2 AND v.name > $3
-            AND v.begin_time <= $4::timestamptz AND v.end_time > $4::timestamptz
+        (SELECT v.name_key, v.name, v.doc, v.create_time, v.begin_time
+         FROM documents.versions v
+         WHERE v.project_number = s.project_number AND v.database_id = s.database_id
+             AND v.name_key >= $1 AND v.name_key < $2 AND v.name > $3
+             AND v.begin_time <= $4::timestamptz AND v.end_time > $4::timestamptz
+         ORDER BY v.name_key
+         LIMIT $5)
     ) y
     ORDER BY y.name_key
     LIMIT $5

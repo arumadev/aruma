@@ -103,10 +103,10 @@ func takeLock(t *testing.T, url string) {
 	}
 }
 
-// terminateHolder ends the session that holds the single-instance lock.
+// terminateHolder ends the session that holds the single-instance lock, and waits for its end.
 func terminateHolder(t *testing.T, pool *pgxpool.Pool) {
 	var n int
-	if err := pool.QueryRow(t.Context(), `SELECT count(pg_terminate_backend(pid)) FROM pg_locks
+	if err := pool.QueryRow(t.Context(), `SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_locks
 		WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("terminated %d holders: %v", n, err)
 	}

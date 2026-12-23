@@ -54,6 +54,9 @@ services:
       - storage:/var/lib/aruma/storage
     ulimits:
       nofile: 65536
+    # Aruma lets requests in flight finish, then drains its writers: up to about 30 seconds. Docker's
+    # default kills it after 10.
+    stop_grace_period: 40s
 
 volumes:
   pgdata:

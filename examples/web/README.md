@@ -39,7 +39,7 @@ With Docker (see [Getting started](../../docs/getting-started.md)): `compose.yam
 
 ```bash
 printf 'ARUMA_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env
-docker compose up -d
+docker compose up -d --wait
 docker compose logs aruma | grep code
 ```
 

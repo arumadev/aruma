@@ -12,6 +12,11 @@ WHERE owner_account_id = @owner_account_id
 -- name: GetProject :one
 SELECT * FROM control.projects WHERE project_number = @project_number;
 
+-- name: LockProject :one
+-- A project's administrative writes take turns: what one reads (its state, its keys, an app's
+-- etag) is still true when it writes. FOR NO KEY UPDATE leaves the data plane's foreign keys free.
+SELECT * FROM control.projects WHERE project_number = @project_number FOR NO KEY UPDATE;
+
 -- name: GetProjectByID :one
 -- scope: global — the public token discovery endpoints name a project by id.
 SELECT * FROM control.projects WHERE project_id = @project_id;

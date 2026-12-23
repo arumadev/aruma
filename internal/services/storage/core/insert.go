@@ -84,10 +84,11 @@ func (s *Service) Insert(ctx context.Context, b Bucket, p Principal, spec Upload
 	if err := checkChecksums(spec.Want, o.CRC32C, o.MD5); err != nil {
 		return s.dropNew(ctx, key, res, err)
 	}
-	if err := s.decideCreate(ctx, b, p, &o, spec.Pre, spec.Surface); err != nil {
+	ruled, err := s.decideCreate(ctx, b, p, &o, spec.Pre, spec.Surface)
+	if err != nil {
 		return s.dropNew(ctx, key, res, err)
 	}
-	obj, err := s.commitObject(ctx, objectWrite{bucket: b, object: o, blobKey: key, pre: spec.Pre, reserved: res.n})
+	obj, err := s.commitObject(ctx, objectWrite{bucket: b, object: o, blobKey: key, pre: spec.Pre, ruled: ruled, reserved: res.n})
 	switch {
 	case errors.Is(err, errCommitUnknown):
 		// A row may point to the file: it stays, and so does the reservation until Boot
@@ -188,10 +189,11 @@ func (s *Service) Rewrite(ctx context.Context, src Bucket, srcName string, dst B
 		s.log.Error("storage: an object's file does not match its row", "key", row.BlobKey)
 		return s.dropNew(ctx, key, res, fmt.Errorf("%w: the source's file does not match its checksums", ErrUnavailable))
 	}
-	if err := s.decideCreate(ctx, dst, p, &o, pre, SurfaceGCS); err != nil {
+	ruled, err := s.decideCreate(ctx, dst, p, &o, pre, SurfaceGCS)
+	if err != nil {
 		return s.dropNew(ctx, key, res, err)
 	}
-	obj, err := s.commitObject(ctx, objectWrite{bucket: dst, object: o, blobKey: key, pre: pre, reserved: res.n})
+	obj, err := s.commitObject(ctx, objectWrite{bucket: dst, object: o, blobKey: key, pre: pre, ruled: ruled, reserved: res.n})
 	switch {
 	case errors.Is(err, errCommitUnknown):
 		return Object{}, err
@@ -201,18 +203,47 @@ func (s *Service) Rewrite(ctx context.Context, src Bucket, srcName string, dst B
 	return obj, nil
 }
 
+// decision is a create the rules allowed on the object they saw under the name, nil for none.
+type decision struct {
+	saw   *queries.StorageObject
+	again func(cur *Object) error // decides on another object under the name
+}
+
 // decideCreate is what a write checks before its commit, once the incoming object is complete:
-// the preconditions on the current row (commitObject checks them again under the row's lock),
-// then the rules, for which an overwrite is a create too (ADR-022 §8).
-func (s *Service) decideCreate(ctx context.Context, b Bucket, p Principal, o *Object, pre Preconditions, sf Surface) error {
+// the preconditions on the current row, then the rules, for which an overwrite is a create too
+// (ADR-022 §8). Neither holds the row: commitObject checks both again under its lock (recheck).
+func (s *Service) decideCreate(ctx context.Context, b Bucket, p Principal, o *Object, pre Preconditions, sf Surface) (decision, error) {
 	existing, row, err := s.storedObject(ctx, b, o.Name)
+	if err != nil {
+		return decision{}, err
+	}
+	if err := checkRowPreconditions(pre, row); err != nil {
+		return decision{}, err
+	}
+	decide := func(cur *Object) error {
+		return s.authorize(ctx, b, p, ruleOp{Method: rules.MethodCreate, Name: o.Name, Resource: cur, Incoming: o, Surface: sf})
+	}
+	return decision{saw: row, again: decide}, decide(existing)
+}
+
+// recheck asks the rules again when row, the name's object as the commit found it (nil for
+// none), is not the one they decided on. Two uploads of a new name both pass a rule such as
+// "allow create: if resource == null" before either commits; without this the second would
+// overwrite the first.
+func (s *Service) recheck(b Bucket, d decision, row *queries.StorageObject) error {
+	same := row == nil && d.saw == nil ||
+		row != nil && d.saw != nil && row.Generation == d.saw.Generation && row.Metageneration == d.saw.Metageneration
+	if same || d.again == nil {
+		return nil
+	}
+	if row == nil {
+		return d.again(nil)
+	}
+	cur, err := s.objectFromRow(b, *row)
 	if err != nil {
 		return err
 	}
-	if err := checkRowPreconditions(pre, row); err != nil {
-		return err
-	}
-	return s.authorize(ctx, b, p, ruleOp{Method: rules.MethodCreate, Name: o.Name, Resource: existing, Incoming: o, Surface: sf})
+	return d.again(&cur)
 }
 
 // dropNew undoes a write refused before its COMMIT: its new file goes at once, and its

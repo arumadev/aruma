@@ -35,7 +35,7 @@ Keep your `firebase.json`:
 }
 ```
 
-Point the tool at Aruma with a CLI token (dashboard > Account > CLI tokens) and https addresses. Each service needs its own address variables. Set the ones for the services you deploy:
+Point the tool at Aruma with a CLI token (dashboard > Account > CLI tokens) and https addresses. For the Realtime Database the server also needs `rtdb.domain`. Each service needs its own address variables. Set the ones for the services you deploy:
 
 ```sh
 A=https://aruma.example.com
@@ -50,6 +50,7 @@ firebase deploy --only firestore:rules --project chat-app
 
 - A compile error is printed with its line and column, and the previous rules stay.
 - Deploying a file that has not changed says "already up to date". It does not create a new ruleset.
+- The tool warns that `FIREBASE_TOKEN` is deprecated and ends with a link to Google's console. Ignore both.
 - Storage rules are covered in [Cloud Storage](storage.md#7-storage-rules). Firestore rules in [Moving your app's Firestore to Aruma](firestore-migration.md).
 - The tool reaches Storage and Firestore rules through the same `firebaserules` API that Firebase has. It is meant for the tool, and this guide does not document it for direct use.
 
@@ -61,7 +62,7 @@ firebase deploy --only firestore:rules --project chat-app
 | Cloud Storage | project > Cloud Storage > Rules | Templates (Locked, Per-user folders, Any signed-in user), **Check**, **Publish**, **Discard changes** |
 | Firestore | project > Document Database > Rules | Checks as you type, a version history, **Publish**, **Discard**, and a Rules Playground |
 
-The dashboard warns you when the rules you are about to publish give anyone access.
+The dashboard warns you when the rules you are about to publish give anyone access. It refuses to publish over rules someone else published after you opened the page: your text stays, and "Load the current rules" shows theirs while keeping yours. The other ways of publishing always replace what is published.
 
 ### With the management API
 
@@ -187,8 +188,8 @@ Aruma has its own rules engine for Storage and Firestore. It follows Firebase's 
 
 There is no emulator to start. Run Aruma on your machine and test with real users:
 
-1. Run the server as the "Running locally" section of the [README](../../README.md) describes, and turn on the service you test.
-2. Publish your rules with the dashboard or the `firebase` tool, against `http://127.0.0.1:8080` or your development address.
+1. Run the server as [Getting started](../getting-started.md) describes, and turn on the service you test (the Docker setup has all of them on).
+2. Publish your rules in the dashboard. The `firebase` tool does not work against a local `http` address: it sends its token over https only.
 3. Sign in as two or more test users with Aruma Auth, and run the reads and writes your app makes. Try the ones that should fail, too.
 4. Leave `dev_open_rules` off.
 

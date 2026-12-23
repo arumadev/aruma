@@ -32,7 +32,7 @@ const ORDER = {
   'benchmarks.md': 6, 'CHANGELOG.md': 7,
   'guides/auth-web.md': 1, 'guides/auth-admin.md': 2, 'guides/realtime-database.md': 3,
   'guides/storage.md': 4, 'guides/security-rules.md': 5, 'guides/firestore.md': 6,
-  'guides/firestore-migration.md': 7, 'guides/mobile-apps.md': 8, 'guides/operations.md': 9,
+  'guides/firestore-migration.md': 7, 'guides/mobile-apps.md': 8, 'guides/production.md': 9, 'guides/operations.md': 10,
   'reference/configuration.md': 1, 'reference/compatibility.md': 2, 'reference/known-differences.md': 3,
   'reference/console-api.md': 4,
 };
@@ -43,7 +43,7 @@ const LABEL = {
   'guides/realtime-database.md': 'Realtime Database', 'guides/storage.md': 'Cloud Storage',
   'guides/security-rules.md': 'Security rules', 'guides/firestore.md': 'Firestore',
   'guides/firestore-migration.md': 'Moving from Firestore', 'guides/mobile-apps.md': 'Mobile apps',
-  'guides/operations.md': 'Operations', 'reference/console-api.md': 'Console API',
+  'guides/production.md': 'Before you rely on it', 'guides/operations.md': 'Operations', 'reference/console-api.md': 'Console API',
   'reference/known-differences.md': 'Known differences', 'getting-started.md': 'Getting started',
   'sdks.md': 'SDK packages',
 };

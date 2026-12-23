@@ -73,46 +73,14 @@ func (s *Service) CreateRuleset(ctx context.Context, p *authn.Principal, project
 	if err != nil {
 		return Ruleset{}, nil, err
 	}
-	if len(files) != 1 {
-		// The Rules API's own words (ADR-021 §2.1).
-		return Ruleset{}, nil, apierr.New(apierr.InvalidArgument, "Currently only one file source can be passed to firebase rules.")
-	}
-	f := files[0]
-	// jsonb holds no NUL; no rules file needs one.
-	if strings.ContainsRune(f.Name, 0) || strings.ContainsRune(f.Content, 0) {
-		return Ruleset{}, nil, apierr.New(apierr.InvalidArgument, "A rules source may not contain the NUL character.")
-	}
-	rs, issues, err := s.CompileRules(ctx, svc, f)
+	raw, issues, err := s.checkSource(ctx, svc, files)
 	if err != nil {
-		return Ruleset{}, nil, err
-	}
-	if rs == nil {
-		return Ruleset{}, issues, apierr.New(apierr.InvalidArgument, "The rules source does not compile.")
-	}
-	raw, err := json.Marshal([]storedFile{{Name: f.Name, Content: f.Content}})
-	if err != nil {
-		return Ruleset{}, nil, internal(err)
+		return Ruleset{}, issues, err
 	}
 	var row queries.ControlRuleset
 	err = s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
-		state, err := q.LockProjectRulesets(ctx, proj.ProjectNumber)
-		if err != nil {
-			return err
-		}
-		if state != "ACTIVE" {
-			return errNotFound()
-		}
-		n, err := q.CountRulesets(ctx, proj.ProjectNumber)
-		if err != nil {
-			return err
-		}
-		if n >= int64(s.opts.RulesLimits.RulesetsPerProject) {
-			return apierr.New(apierr.ResourceExhausted, "The project has %d rulesets, the most it may keep. Delete unused ones first.", n)
-		}
-		if row, err = q.InsertRuleset(ctx, queries.InsertRulesetParams{ProjectNumber: proj.ProjectNumber, Service: string(svc), Files: raw}); err != nil {
-			return err
-		}
-		return s.audit(ctx, q, p, proj.ProjectNumber, "rules.ruleset.create", rulesetName(proj.ProjectID, row.RulesetID), map[string]any{"service": string(svc)})
+		row, err = s.insertRuleset(ctx, q, p, proj, svc, raw)
+		return err
 	})
 	if err != nil {
 		return Ruleset{}, nil, internal(err)
@@ -122,6 +90,55 @@ func (s *Service) CreateRuleset(ctx context.Context, p *authn.Principal, project
 		return Ruleset{}, nil, internal(err)
 	}
 	return out, issues, nil
+}
+
+// checkSource compiles a ruleset's files and returns them as control.rulesets.files keeps them.
+// A source that does not compile is an error, with its issues.
+func (s *Service) checkSource(ctx context.Context, svc rules.Service, files []rules.File) (json.RawMessage, rules.Issues, error) {
+	if len(files) != 1 {
+		// The Rules API's own words (ADR-021 §2.1).
+		return nil, nil, apierr.New(apierr.InvalidArgument, "Currently only one file source can be passed to firebase rules.")
+	}
+	f := files[0]
+	// jsonb holds no NUL; no rules file needs one.
+	if strings.ContainsRune(f.Name, 0) || strings.ContainsRune(f.Content, 0) {
+		return nil, nil, apierr.New(apierr.InvalidArgument, "A rules source may not contain the NUL character.")
+	}
+	rs, issues, err := s.CompileRules(ctx, svc, f)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rs == nil {
+		return nil, issues, apierr.New(apierr.InvalidArgument, "The rules source does not compile.")
+	}
+	raw, err := json.Marshal([]storedFile{{Name: f.Name, Content: f.Content}})
+	if err != nil {
+		return nil, nil, internal(err)
+	}
+	return raw, issues, nil
+}
+
+// insertRuleset saves a checked source within the caller's transaction.
+func (s *Service) insertRuleset(ctx context.Context, q *queries.Queries, p *authn.Principal, proj queries.ControlProject, svc rules.Service, raw json.RawMessage) (queries.ControlRuleset, error) {
+	state, err := q.LockProjectRulesets(ctx, proj.ProjectNumber)
+	if err != nil {
+		return queries.ControlRuleset{}, err
+	}
+	if state != "ACTIVE" {
+		return queries.ControlRuleset{}, errNotFound()
+	}
+	n, err := q.CountRulesets(ctx, proj.ProjectNumber)
+	if err != nil {
+		return queries.ControlRuleset{}, err
+	}
+	if n >= int64(s.opts.RulesLimits.RulesetsPerProject) {
+		return queries.ControlRuleset{}, apierr.New(apierr.ResourceExhausted, "The project has %d rulesets, the most it may keep. Delete unused ones first.", n)
+	}
+	row, err := q.InsertRuleset(ctx, queries.InsertRulesetParams{ProjectNumber: proj.ProjectNumber, Service: string(svc), Files: raw})
+	if err != nil {
+		return queries.ControlRuleset{}, err
+	}
+	return row, s.audit(ctx, q, p, proj.ProjectNumber, "rules.ruleset.create", rulesetName(proj.ProjectID, row.RulesetID), map[string]any{"service": string(svc)})
 }
 
 // GetRuleset returns one of a project's rulesets. name is as PublishRelease takes it: the full
@@ -329,20 +346,8 @@ func (s *Service) PublishRelease(ctx context.Context, p *authn.Principal, projec
 		case err != nil:
 			return err
 		}
-		if want, ok := releaseService(stored); ok && rules.Service(rs.Service) != want {
-			return apierr.New(apierr.InvalidArgument, "The release %s takes a %s ruleset; %s is for %s.",
-				release, want, rulesetName(pr.ID, id), rs.Service)
-		}
-		row, err = q.UpsertRelease(ctx, queries.UpsertReleaseParams{ProjectNumber: proj.ProjectNumber, Name: stored, RulesetID: id})
-		if pg, ok := errors.AsType[*pgconn.PgError](err); ok && pg.Code == "23503" {
-			// DeleteRuleset removed the ruleset after GetRuleset read it: gone, as if never read.
-			return errNotFound()
-		}
-		if err != nil {
-			return err
-		}
-		return s.audit(ctx, q, p, proj.ProjectNumber, "rules.release.publish", shownRelease(pr, stored),
-			map[string]any{"ruleset": rulesetName(pr.ID, id)})
+		row, err = s.pointRelease(ctx, q, p, pr, stored, rs)
+		return err
 	})
 	if err != nil {
 		return Release{}, internal(err)
@@ -351,6 +356,82 @@ func (s *Service) PublishRelease(ctx context.Context, p *authn.Principal, projec
 	// cache's epoch moved), and every load from here reads the new one.
 	s.compiledCache().forget(releaseKey{pr.Number, stored})
 	return toRelease(pr, row), nil
+}
+
+// errStaleRules refuses a publish over rules other than the ones it was edited from.
+var errStaleRules = apierr.New(apierr.Aborted, "The rules were published again since they were read. Read them again and retry.")
+
+// PublishRules saves a source as a ruleset and publishes it as release, in one transaction: the
+// rules editors' publish. A source that does not compile is refused with its issues, as by
+// CreateRuleset. replaces, unless nil, is the name of the ruleset the source was edited from, ""
+// when nothing was published: when the release no longer points at it the publish is ABORTED and
+// saves nothing. Publishes of one project run one after the other (resolveProject), so of two
+// that name the same ruleset exactly one succeeds.
+func (s *Service) PublishRules(ctx context.Context, p *authn.Principal, project, release string, svc rules.Service, f rules.File, replaces *string) (Release, rules.Issues, error) {
+	if _, err := s.resolveProject(ctx, s.q, p, project, false); err != nil {
+		return Release{}, nil, err
+	}
+	raw, issues, err := s.checkSource(ctx, svc, []rules.File{f})
+	if err != nil {
+		return Release{}, issues, err
+	}
+	var (
+		pr     Project
+		stored string
+		row    queries.ControlRulesRelease
+	)
+	err = s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
+		proj, err := s.resolveProject(ctx, q, p, project, false)
+		if err != nil {
+			return err
+		}
+		pr = s.toProject(proj)
+		if stored, err = storedRelease(pr, release); err != nil {
+			return err
+		}
+		if replaces != nil {
+			current := ""
+			switch now, err := q.GetRelease(ctx, queries.GetReleaseParams{ProjectNumber: proj.ProjectNumber, Name: stored}); {
+			case err == nil:
+				current = rulesetName(pr.ID, now.RulesetID)
+			case !notFound(err):
+				return err
+			}
+			if current != *replaces {
+				return errStaleRules
+			}
+		}
+		rs, err := s.insertRuleset(ctx, q, p, proj, svc, raw)
+		if err != nil {
+			return err
+		}
+		row, err = s.pointRelease(ctx, q, p, pr, stored, rs)
+		return err
+	})
+	if err != nil {
+		return Release{}, nil, internal(err)
+	}
+	s.compiledCache().forget(releaseKey{pr.Number, stored}) // after the commit, as PublishRelease
+	return toRelease(pr, row), issues, nil
+}
+
+// pointRelease points a release, by its stored name, at a ruleset of the project within the
+// caller's transaction. The caller drops the release's compiled ruleset after the commit.
+func (s *Service) pointRelease(ctx context.Context, q *queries.Queries, p *authn.Principal, pr Project, stored string, rs queries.ControlRuleset) (queries.ControlRulesRelease, error) {
+	name := rulesetName(pr.ID, rs.RulesetID)
+	if want, ok := releaseService(stored); ok && rules.Service(rs.Service) != want {
+		return queries.ControlRulesRelease{}, apierr.New(apierr.InvalidArgument, "The release %s takes a %s ruleset; %s is for %s.",
+			shownRelease(pr, stored), want, name, rs.Service)
+	}
+	row, err := q.UpsertRelease(ctx, queries.UpsertReleaseParams{ProjectNumber: pr.Number, Name: stored, RulesetID: rs.RulesetID})
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && pg.Code == "23503" {
+		// DeleteRuleset removed the ruleset after it was read: gone, as if never read.
+		return row, errNotFound()
+	}
+	if err != nil {
+		return row, err
+	}
+	return row, s.audit(ctx, q, p, pr.Number, "rules.release.publish", shownRelease(pr, stored), map[string]any{"ruleset": name})
 }
 
 // maxCompiles is how many rules compilations of each kind run at once in the process, so that

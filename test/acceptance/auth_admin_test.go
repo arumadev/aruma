@@ -169,7 +169,7 @@ func TestAuthAdminUserManagement(t *testing.T) {
 	assertEqual(t, "localId", created.str("localId"), "user-1")
 	u := p.lookup("user-1")
 	for k, want := range map[string]any{
-		"email": "Sara@Example.com", "displayName": "سارة", "photoUrl": "https://example.com/s.png",
+		"email": "sara@example.com", "displayName": "سارة", "photoUrl": "https://example.com/s.png",
 		"emailVerified": true, "passwordHash": "UkVEQUNURUQ=",
 	} {
 		assertEqual(t, k, u[k], want)

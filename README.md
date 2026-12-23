@@ -25,7 +25,14 @@ One Go binary and PostgreSQL. Your apps keep the official SDKs; a few platforms 
 
 ## What Aruma is
 
-Aruma is a self-hosted replacement for Firebase. It is one Go binary with PostgreSQL and an embedded Next.js dashboard. It serves Firebase Auth, Realtime Database, Cloud Storage, Security Rules and the Document Database (Firestore-compatible) to the official Firebase SDKs, so for Auth, Realtime Database and Firestore on supported setups you change a config file and not your application code. Storage on iOS uses a patched build of the Storage SDK, Flutter Storage needs one helper call (`fromArumaUrl`), and servers that verify ID tokens use Aruma's admin libraries. See [SDK packages](docs/sdks.md).
+Aruma is a self-hosted replacement for Firebase. It is one Go binary with PostgreSQL and an embedded Next.js dashboard. It serves Firebase Auth, Realtime Database, Cloud Storage, Security Rules and the Document Database (Firestore-compatible) to the official Firebase SDKs, so your apps keep those SDKs and most of their code. What changes depends on the platform:
+
+- **Web:** the config file, and one build plugin (`@aruma/web`).
+- **Android and iOS:** the config file, a redirect library for Auth, and the Firestore host set in code. Storage needs a Gradle plugin on Android and a patched build of the Storage SDK on iOS.
+- **Flutter:** as Android and iOS, and one helper call for Storage links (`fromArumaUrl`).
+- **Your servers:** Aruma's admin libraries to verify ID tokens.
+
+The packages are not on npm, Maven, CocoaPods or pub.dev yet; you install them from a clone. See [SDK packages](docs/sdks.md).
 
 It is for developers and teams who use Firebase and want to run the backend themselves, on a small VPS or on their own servers, with their data in a PostgreSQL they control.
 
@@ -33,7 +40,9 @@ Behavior is checked against real Firebase and the official emulators, and the of
 
 ## Status
 
-Aruma is pre-1.0. The latest release is [v0.5.1](docs/CHANGELOG.md#v051). What is not verified yet is listed in [testing](docs/testing.md#what-is-not-verified-yet).
+Aruma is pre-1.0. The latest release is [v0.5.2](docs/CHANGELOG.md#v052).
+
+It fits small and medium projects that can run on **one server** and accept a short outage while that server restarts or is replaced. There is no failover and no second server. The longest continuous load test so far ran 90 minutes. What is not verified yet is listed in [testing](docs/testing.md#what-is-not-verified-yet), and what to do before people depend on a server in [Before you rely on a server](docs/guides/production.md).
 
 | Service | Status | Details |
 |---|---|---|
@@ -50,9 +59,9 @@ Aruma is pre-1.0. The latest release is [v0.5.1](docs/CHANGELOG.md#v051). What i
 With Docker (Aruma and PostgreSQL 18, nothing else to install):
 
 ```bash
-git clone --branch v0.5.1 https://github.com/arumadev/aruma.git && cd aruma
+git clone --branch v0.5.2 https://github.com/arumadev/aruma.git && cd aruma
 printf 'ARUMA_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env
-docker compose up -d
+docker compose up -d --wait               # builds the image the first time: a few minutes
 docker compose logs aruma | grep code    # the one-time setup code
 ```
 
@@ -60,7 +69,12 @@ Open <http://localhost:8080>, enter the setup code to create your first account,
 
 Without Docker, download the archive for your system from [Releases](https://github.com/arumadev/aruma/releases) (Linux, macOS and Windows, amd64 and arm64) and point it at your PostgreSQL 18, or build from source with Go 1.27.5 and Node 24 (`make dashboard && make dev`).
 
-[Getting started](docs/getting-started.md) goes on from here: the three ways to install, running on a server, creating a project and an app, and signing a user in from a web app. Settings are in [configuration](docs/reference/configuration.md).
+Then:
+
+1. [Getting started](docs/getting-started.md): the three ways to install, creating a project and an app, and signing a user in from a web app.
+2. [Before you rely on a server](docs/guides/production.md): TLS, the master key, backups, monitoring and the limits.
+
+Settings are in [configuration](docs/reference/configuration.md).
 
 ## How apps connect
 
@@ -112,6 +126,7 @@ Every Aruma server ships with a dashboard, embedded in the same binary. Create p
 ## Documentation
 
 - [Getting started](docs/getting-started.md)
+- [Before you rely on a server](docs/guides/production.md)
 - [Documentation index](docs/README.md)
 - Guides: [web Auth](docs/guides/auth-web.md), [Admin Auth](docs/guides/auth-admin.md), [Realtime Database](docs/guides/realtime-database.md), [Cloud Storage](docs/guides/storage.md), [security rules](docs/guides/security-rules.md), [Firestore](docs/guides/firestore.md), [Firestore migration](docs/guides/firestore-migration.md), [mobile apps](docs/guides/mobile-apps.md), [operations](docs/guides/operations.md)
 - Reference: [configuration](docs/reference/configuration.md), [compatibility](docs/reference/compatibility.md), [known differences](docs/reference/known-differences.md), [console API](docs/reference/console-api.md)

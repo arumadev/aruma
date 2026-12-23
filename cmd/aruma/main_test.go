@@ -95,6 +95,10 @@ func TestCommandValidation(t *testing.T) {
 			t.Errorf("aruma %v: expected an error", args)
 		}
 	}
+	// Flags after "serve" are not dropped: the server would run without the file they name.
+	if _, err := aruma(t, "", "serve", "--config", "aruma.yaml"); err == nil || !strings.Contains(err.Error(), "aruma --config <file> serve") {
+		t.Errorf("aruma serve --config: %v", err)
+	}
 	if out, err := aruma(t, "", "version"); err != nil || strings.TrimSpace(out) != "dev" {
 		t.Fatalf("version: %q %v", out, err)
 	}

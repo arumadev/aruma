@@ -2,7 +2,7 @@
 
 Your app keeps the official Firebase SDKs as they are. It takes the database address (`databaseURL`) from the config file that Aruma generates. This guide is for people who use Realtime Database in Firebase and are moving their app to Aruma. For the server side (domain, certificates, proxy, timeouts), see [operations.md](operations.md#realtime-database).
 
-## What works in 0.2
+## What works
 
 | Feature | Status |
 |---|---|
@@ -167,4 +167,4 @@ curl -X PUT -H "Authorization: Bearer $CLI_TOKEN" --data-binary @database.rules.
 | Warning "Using an unspecified index", or `get()` fails with "Index not defined" | No `.indexOn` for the child you order by | Add `.indexOn` at the path the message names |
 | REST 401 "Unauthorized request." | An ID token in `Authorization` or `access_token` | Put the ID token in `?auth=`, or use an admin token in `Bearer` |
 | The browser stays on long polling after a restart | The proxy does not pass the WebSocket upgrade or `/.lp` | Pass the `Upgrade` and `Connection` headers and all paths ([Operations, section 5](operations.md#realtime-database)) |
-| `listen()` in Admin Python or `database:profile` fails with 400 | Streaming is not supported in 0.2 | Read with `GET`, or listen with a Node SDK |
+| `listen()` in Admin Python or `database:profile` fails with 400 | Streaming is not supported | Read with `GET`, or listen with a Node SDK |

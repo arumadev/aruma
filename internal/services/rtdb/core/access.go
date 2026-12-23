@@ -59,31 +59,76 @@ func env(a *access, tx StoreTx, now time.Time) rules.Env {
 }
 
 // readable reports whether a may read p with the query q shows to rules, without admitting
-// anyone.
-func (d *Database) readable(ctx context.Context, tx StoreTx, a *access, p Path, q rules.Query, now time.Time) (bool, error) {
+// anyone, and the paths of the data the verdict rests on.
+func (d *Database) readable(ctx context.Context, tx StoreTx, a *access, p Path, q rules.Query, now time.Time) (bool, []Path, error) {
 	if a == nil || a.auth.IsAdmin() {
-		return true, nil
+		return true, nil, nil
 	}
 	rs := d.ruleset(a)
 	if rs == nil {
-		return false, nil
+		return false, nil, nil
 	}
-	return rs.CanRead(ctx, env(a, tx, now), p, q)
+	e := env(a, tx, now)
+	src := &readsSource{Source: e.Data}
+	e.Data = src
+	ok, err := rs.CanRead(ctx, e, p, q)
+	return ok, src.reads, err
+}
+
+// readsSource notes the paths rules read. The engine asks each at most once for one check.
+type readsSource struct {
+	rules.Source
+	reads []Path
+}
+
+func (r *readsSource) Get(ctx context.Context, path []string) (rules.Node, error) {
+	r.reads = append(r.reads, slices.Clone(path))
+	return r.Source.Get(ctx, path)
+}
+
+// sharedPeeks shares what rules read among checks made at one point of a transaction: thousands
+// of listens may rest on the same place.
+type sharedPeeks struct {
+	StoreTx
+	seen map[string]peek
+}
+
+type peek struct {
+	leaf        *Node
+	hasChildren bool
+}
+
+func (s *sharedPeeks) Peek(ctx context.Context, p Path) (*Node, bool, error) {
+	key := p.String()
+	if k, ok := s.seen[key]; ok {
+		return k.leaf, k.hasChildren, nil
+	}
+	leaf, has, err := s.StoreTx.Peek(ctx, p)
+	if err == nil {
+		s.seen[key] = peek{leaf, has}
+	}
+	return leaf, has, err
 }
 
 // mayRead checks a read or a listen: nil, ErrPermissionDenied, ErrTooManyConnections, or a
 // storage error.
 func (d *Database) mayRead(ctx context.Context, tx StoreTx, a *access, p Path, q rules.Query, now time.Time) error {
-	ok, err := d.readable(ctx, tx, a, p, q, now)
+	_, err := d.mayListen(ctx, tx, a, p, q, now)
+	return err
+}
+
+// mayListen is mayRead, which also returns the paths of the data the grant rests on.
+func (d *Database) mayListen(ctx context.Context, tx StoreTx, a *access, p Path, q rules.Query, now time.Time) ([]Path, error) {
+	ok, reads, err := d.readable(ctx, tx, a, p, q, now)
 	switch {
 	case err != nil:
-		return err
+		return nil, err
 	case !ok:
-		return ErrPermissionDenied
+		return nil, ErrPermissionDenied
 	case a == nil:
-		return nil
+		return nil, nil
 	}
-	return a.sess.admit()
+	return reads, a.sess.admit()
 }
 
 // mayWrite checks that a may make all of changes at once, as mayRead does.
@@ -110,7 +155,8 @@ func (d *Database) mayWrite(ctx context.Context, tx StoreTx, a *access, now time
 // ruleChanges is a resolved change as the rules engine takes it: one change for a set, one per
 // child for an update (rules.Update). A priority is no data to rules: setting one is a write of
 // its node as it is, which needs the same .write and changes nothing .validate reads. In an
-// update that also writes below that node, the other child stands for it.
+// update that also writes below that node, it is a change of nothing at the node, so that the
+// node's own .write still has to grant it and newData shows what the other children write.
 func ruleChanges(ctx context.Context, tx StoreTx, ch Change) ([]rules.Change, error) {
 	if ch.Merge == nil {
 		c, err := ruleChange(ctx, tx, ch.Path, ch.Value)
@@ -120,11 +166,13 @@ func ruleChanges(ctx context.Context, tx StoreTx, ch Change) ([]rules.Change, er
 		return []rules.Change{c}, nil
 	}
 	values := make(map[string]any, len(ch.Merge))
+	var priorities []rules.Change
 	for _, c := range ch.Merge {
 		at := ch.Path.Join(c.Path)
 		if at.IsPriority() && slices.ContainsFunc(ch.Merge, func(o Child) bool {
 			return !o.Path.IsPriority() && at.Parent().Contains(ch.Path.Join(o.Path))
 		}) {
+			priorities = append(priorities, rules.Change{Path: at.Parent(), Unchanged: true})
 			continue
 		}
 		rc, err := ruleChange(ctx, tx, at, c.Value)
@@ -133,7 +181,7 @@ func ruleChanges(ctx context.Context, tx StoreTx, ch Change) ([]rules.Change, er
 		}
 		values[strings.Join(rc.Path[len(ch.Path):], "/")] = rc.Value
 	}
-	return rules.Update(ch.Path, values), nil
+	return append(rules.Update(ch.Path, values), priorities...), nil
 }
 
 func ruleChange(ctx context.Context, tx StoreTx, p Path, v *Node) (rules.Change, error) {

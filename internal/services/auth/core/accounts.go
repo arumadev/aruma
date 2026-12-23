@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,25 +76,26 @@ func (s *Service) Update(ctx context.Context, p Project, in UpdateInput) (*Updat
 			return nil, err
 		}
 	}
-	name, photo := u.DisplayName, u.PhotoURL
+	// nil leaves the field as the locked row has it: two updates at once each keep the other's.
+	var name, photo *string
 	if in.DisplayName != nil {
 		if !validDisplayName(*in.DisplayName) {
 			return nil, ErrInvalidDisplayName
 		}
-		name = *in.DisplayName
+		name = in.DisplayName
 	}
 	if in.PhotoURL != nil {
 		if !validPhotoURL(*in.PhotoURL) {
 			return nil, ErrInvalidPhotoURL
 		}
-		photo = *in.PhotoURL
+		photo = in.PhotoURL
 	}
 	for _, a := range in.DeleteAttribute {
 		switch a {
 		case "DISPLAY_NAME":
-			name = ""
+			name = new("")
 		case "PHOTO_URL":
-			photo = ""
+			photo = new("")
 		default:
 			return nil, failf("INVALID_REQ_TYPE", "unsupported deleteAttribute "+a)
 		}
@@ -107,18 +109,24 @@ func (s *Service) Update(ctx context.Context, p Project, in UpdateInput) (*Updat
 	}
 	var out UpdateResult
 	err = s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
-		raw, err := q.GetUserForUpdate(ctx, queries.GetUserForUpdateParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: u.UID})
+		raw, err := s.lockTokenUser(ctx, q, p, claims)
 		if err != nil {
 			return err
 		}
+		if name != nil {
+			raw.DisplayName = ptr(*name)
+		}
+		if photo != nil {
+			raw.PhotoUrl = ptr(*photo)
+		}
 		newEmail, verified := raw.Email, raw.EmailVerified
-		emailChanged := in.Email != nil && email != str(raw.Email)
-		if emailChanged {
-			newEmail, verified = &email, false
+		emailChanged := in.Email != nil && !strings.EqualFold(email, str(raw.Email))
+		if in.Email != nil {
+			newEmail, verified = &email, verified && !emailChanged
 		}
 		raw, err = q.UpdateUser(ctx, queries.UpdateUserParams{
 			ProjectNumber: p.Number, TenantID: p.Tenant, Uid: u.UID, Email: newEmail, EmailVerified: verified,
-			DisplayName: ptr(name), PhotoUrl: ptr(photo), Disabled: raw.Disabled, CustomClaims: raw.CustomClaims,
+			DisplayName: raw.DisplayName, PhotoUrl: raw.PhotoUrl, Disabled: raw.Disabled, CustomClaims: raw.CustomClaims,
 		})
 		if err != nil {
 			return err
@@ -140,8 +148,13 @@ func (s *Service) Update(ctx context.Context, p Project, in UpdateInput) (*Updat
 			if err := s.attachPassword(ctx, q, p, u.UID, *raw.Email, hash); err != nil {
 				return err
 			}
-		} else if in.Email != nil && u.HasPassword {
-			if err := q.UpsertProvider(ctx, queries.UpsertProviderParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: u.UID, ProviderID: "password", RawID: email, Email: &email}); err != nil {
+		} else if in.Email != nil {
+			switch _, err := q.GetPassword(ctx, queries.GetPasswordParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: u.UID}); {
+			case err == nil:
+				if err := q.UpsertProvider(ctx, queries.UpsertProviderParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: u.UID, ProviderID: "password", RawID: email, Email: &email}); err != nil {
+					return err
+				}
+			case !errors.Is(err, pgx.ErrNoRows):
 				return err
 			}
 		}

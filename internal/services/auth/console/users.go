@@ -111,6 +111,10 @@ func (h *handlers) createAuthUser(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
+	if err := h.audit(r, p, "auth.user.create", u.UID, map[string]any{"fields": fieldsSet(in)}); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, toAuthUserJSON(u))
 }
 
@@ -162,6 +166,29 @@ func (h *handlers) updateAuthUser(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
+	// Disabling, enabling and new claims change what the user may do, so each has its own action.
+	if in.Disabled != nil {
+		action := "auth.user.enable"
+		if *in.Disabled {
+			action = "auth.user.disable"
+		}
+		if err := h.audit(r, p, action, u.UID, nil); err != nil {
+			h.m.Fail(w, r, err)
+			return
+		}
+	}
+	if in.CustomClaims != nil {
+		if err := h.audit(r, p, "auth.user.claims.update", u.UID, nil); err != nil {
+			h.m.Fail(w, r, err)
+			return
+		}
+	}
+	if fields := fieldsSet(in, "disabled", "customClaims"); len(fields) > 0 {
+		if err := h.audit(r, p, "auth.user.update", u.UID, map[string]any{"fields": fields}); err != nil {
+			h.m.Fail(w, r, err)
+			return
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, toAuthUserJSON(u))
 }
 
@@ -173,6 +200,10 @@ func (h *handlers) deleteAuthUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.svc.DeleteUser(r.Context(), p, r.PathValue("uid")); err != nil {
 		h.failAuth(w, r, err)
+		return
+	}
+	if err := h.audit(r, p, "auth.user.delete", r.PathValue("uid"), nil); err != nil {
+		h.m.Fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -188,6 +219,10 @@ func (h *handlers) revokeAuthUserSessions(w http.ResponseWriter, r *http.Request
 	u, err := h.svc.UpdateUser(r.Context(), p, core.AdminUser{UID: r.PathValue("uid"), RevokeTokens: true})
 	if err != nil {
 		h.failAuth(w, r, err)
+		return
+	}
+	if err := h.audit(r, p, "auth.user.revoke_sessions", u.UID, nil); err != nil {
+		h.m.Fail(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, toAuthUserJSON(u))
@@ -259,7 +294,7 @@ func (h *handlers) getAuthConfig(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, toAuthConfigJSON(c, h.limits))
+	httpx.WriteJSON(w, http.StatusOK, toAuthConfigJSON(c, h.opts.Limits))
 }
 
 // updateAuthConfig changes the settings present in the body.
@@ -306,7 +341,13 @@ func (h *handlers) updateAuthConfig(w http.ResponseWriter, r *http.Request) {
 		h.failAuth(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, toAuthConfigJSON(c, h.limits))
+	if fields := fieldsSet(in); len(fields) > 0 {
+		if err := h.audit(r, p, "auth.config.update", "config", map[string]any{"fields": fields}); err != nil {
+			h.m.Fail(w, r, err)
+			return
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, toAuthConfigJSON(c, h.opts.Limits))
 }
 
 // set copies *v into dst when the field was present.
@@ -364,6 +405,14 @@ func (h *handlers) rotateSigningKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.svc.RotateSigningKey(r.Context(), p, in.Purpose, in.Emergency); err != nil {
 		h.failAuth(w, r, err)
+		return
+	}
+	action := "auth.signing_key.rotate"
+	if in.Emergency {
+		action = "auth.signing_key.rotate_emergency"
+	}
+	if err := h.audit(r, p, action, in.Purpose, nil); err != nil {
+		h.m.Fail(w, r, err)
 		return
 	}
 	h.writeSigningKeys(w, r, p)

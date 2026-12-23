@@ -231,6 +231,45 @@ func (q *Queries) ListRotationDue(ctx context.Context, before *time.Time) ([]Lis
 	return items, nil
 }
 
+const listSealedKeys = `-- name: ListSealedKeys :many
+SELECT kid, private_key_enc FROM auth.signing_keys
+WHERE private_key_enc IS NOT NULL AND kid > $1::text
+ORDER BY kid
+LIMIT $2
+`
+
+type ListSealedKeysParams struct {
+	After    string
+	PageSize int32
+}
+
+type ListSealedKeysRow struct {
+	Kid           string
+	PrivateKeyEnc []byte
+}
+
+// scope: global — the start-up check of the master key: a page of the private keys stored,
+// after the last one a page returned.
+func (q *Queries) ListSealedKeys(ctx context.Context, arg ListSealedKeysParams) ([]ListSealedKeysRow, error) {
+	rows, err := q.db.Query(ctx, listSealedKeys, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSealedKeysRow{}
+	for rows.Next() {
+		var i ListSealedKeysRow
+		if err := rows.Scan(&i.Kid, &i.PrivateKeyEnc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSigningKeys = `-- name: ListSigningKeys :many
 SELECT kid, project_number, purpose, state, private_key_enc, public_jwk, created_at, activated_at, retired_at FROM auth.signing_keys
 WHERE project_number = $1 AND purpose = $2 AND state <> 'destroyed'

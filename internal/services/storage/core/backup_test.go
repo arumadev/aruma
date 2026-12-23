@@ -123,8 +123,18 @@ func TestBackupHoldsTheFilesItsDumpNames(t *testing.T) {
 	if rep.Files != 2 {
 		t.Errorf("%d files reported", rep.Files)
 	}
-	// Once it ends, the gc catches up.
-	if n, err := e.s.collectGarbage(ctx); err != nil || n == 0 {
-		t.Errorf("the gc after the backup: %d, %v", n, err)
+	// Once it ends, the gc catches up: as soon as Postgres has seen the backup's connection close,
+	// which releases its lock.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		n, err := e.s.collectGarbage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the gc deletes nothing after the backup")
+		}
 	}
 }

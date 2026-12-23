@@ -391,6 +391,38 @@ func TestForms(t *testing.T) {
 	}
 }
 
+// A colon sent as %3A is an id's: a document or a collection named as a custom method ends is
+// reached by its encoded path, and a literal colon still names the method.
+func TestEncodedColonInID(t *testing.T) {
+	h := newHarness(t, apitest.Options{})
+	tok := h.env.JWT(t)
+	for _, id := range []string{"posts%3Awrite", "files%3Alisten", "x%3Acommit", "x%3ArunQuery"} {
+		doc := "/v1/" + root + "/perms/" + id
+		for _, r := range [][3]string{
+			{http.MethodPatch, doc, `{"fields":{"n":{"integerValue":"1"}}}`},
+			{http.MethodGet, doc, ""},
+			{http.MethodPost, doc + "/sub%3Awrite?documentId=a", `{}`},
+			{http.MethodGet, doc + "/sub%3Awrite", ""},
+			{http.MethodPost, doc + ":runQuery", `{"structuredQuery":{"from":[{"collectionId":"sub:write"}]}}`},
+			{http.MethodDelete, doc, ""},
+		} {
+			status, _, b := h.do(t, r[0], r[1], r[2], tok)
+			if status != http.StatusOK {
+				t.Errorf("%s %s = %d %s", r[0], r[1], status, b)
+			}
+			if strings.HasSuffix(r[1], ":runQuery") && !bytes.Contains(b, []byte("sub:write/a")) {
+				t.Errorf("%s = %s, want the document sub:write/a", r[1], b)
+			}
+		}
+	}
+	// A method on the documents root is one however its colon is sent: there is no id there.
+	for _, p := range []string{":commit", "%3Acommit"} {
+		if status, _, b := h.do(t, http.MethodPost, "/v1/"+root+p, `{"writes":[]}`, tok); status != http.StatusOK {
+			t.Errorf("POST documents%s = %d %s", p, status, b)
+		}
+	}
+}
+
 // The data paths are open to every origin, credentialed, as production answers them
 // (f6-cors.json): the preflight echoes the headers asked for; an answer without Origin carries
 // no CORS header; an OPTIONS without Origin is an empty 400.

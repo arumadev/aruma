@@ -72,6 +72,9 @@ func (s *Service) DatabaseURL(projectID string) string {
 // A ref that can name no project (neither control.projects' project_id pattern nor a project
 // number as it prints) is NOT_FOUND before any query, so a NUL, a control character or invalid
 // UTF-8 from a URL never reaches Postgres, which would refuse it as an error (500).
+//
+// Within a transaction (q is not the pool's) it also locks the project's row, so concurrent
+// administrative writes on one project run one after the other.
 func (s *Service) resolveProject(ctx context.Context, q *queries.Queries, p *authn.Principal, ref string, allowDeleted bool) (queries.ControlProject, error) {
 	var (
 		proj queries.ControlProject
@@ -90,6 +93,9 @@ func (s *Service) resolveProject(ctx context.Context, q *queries.Queries, p *aut
 		}
 	default:
 		return proj, errNotFound()
+	}
+	if err == nil && q != s.q {
+		proj, err = q.LockProject(ctx, proj.ProjectNumber) // as it is once the lock is held
 	}
 	if err != nil {
 		if notFound(err) {

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/arumadev/aruma/internal/platform/apierr"
 	"github.com/arumadev/aruma/internal/platform/authn"
@@ -140,12 +141,31 @@ func (s *Service) CreateAccessToken(ctx context.Context, p *authn.Principal, nam
 		e := time.Now().Add(lifetime)
 		expires = &e
 	}
-	t, err := s.q.CreateAccessToken(ctx, queries.CreateAccessTokenParams{
-		AccountID: p.AccountID,
-		Name:      name,
-		Prefix:    plain[:len(authn.AccessTokenPrefix)+6],
-		TokenHash: s.keys.HashToken(plain),
-		ExpiresAt: expires,
+	var t queries.ControlAccessToken
+	err := s.tx(ctx, func(q *queries.Queries, _ pgx.Tx) error {
+		// A password change that ran since the request came in revoked the session and every CLI
+		// token; this one must not slip in behind it.
+		if _, err := q.HoldAccount(ctx, p.AccountID); err != nil {
+			return err
+		}
+		if p.Method == authn.MethodSession {
+			revoked, err := q.SessionRevoked(ctx, p.SessionID)
+			if err != nil && !notFound(err) {
+				return err
+			}
+			if err != nil || revoked {
+				return errInvalidCredential
+			}
+		}
+		var err error
+		t, err = q.CreateAccessToken(ctx, queries.CreateAccessTokenParams{
+			AccountID: p.AccountID,
+			Name:      name,
+			Prefix:    plain[:len(authn.AccessTokenPrefix)+6],
+			TokenHash: s.keys.HashToken(plain),
+			ExpiresAt: expires,
+		})
+		return err
 	})
 	if err != nil {
 		return AccessToken{}, internal(err)

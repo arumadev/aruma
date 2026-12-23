@@ -35,7 +35,7 @@ export interface V0Request {
 
 export interface StorageStore {
   objects: Map<string, Stored>;
-  rules: { published: boolean; source: string; updateTime?: string };
+  rules: { published: boolean; source: string; rulesetName: string; updateTime?: string };
   cors: CorsRule[];
   sessions: Map<string, Session>;
   /** Every request to a /v0 session URL, with the headers the browser sent. */
@@ -116,7 +116,7 @@ export class MockStorage {
       ];
       s = {
         objects: new Map(seeded.map((o) => [o.meta.name, o])),
-        rules: { published: false, source: '' },
+        rules: { published: false, source: '', rulesetName: '' },
         cors: [],
         sessions: new Map(),
         v0: [],
@@ -226,7 +226,7 @@ export class MockStorage {
         s.cors = (body.cors as CorsRule[]) ?? [];
         return ok({ cors: s.cors });
       case 'GET rules':
-        return ok(s.rules.published ? { ...s.rules, rulesetName: 'projects/chat-app/rulesets/r1' } : { published: false, source: '' });
+        return ok(s.rules);
       case 'POST rules:validate': {
         const issues = checkRules(String(body.source ?? ''));
         return ok({ valid: !issues.some((i) => i.severity === 'ERROR'), issues });
@@ -237,7 +237,8 @@ export class MockStorage {
         if (issues.some((i) => i.severity === 'ERROR')) {
           return fail(400, 'INVALID_ARGUMENT', 'The rules do not compile.', [{ '@type': 'type.aruma.dev/storage.RulesIssues', issues }]);
         }
-        s.rules = { published: true, source, updateTime: '2026-10-18T09:00:00.000Z' };
+        if (body.rulesetName !== undefined && body.rulesetName !== s.rules.rulesetName) return fail(409, 'ABORTED', 'The rules were published again since they were read. Read them again and retry.');
+        s.rules = { published: true, source, rulesetName: `projects/chat-app/rulesets/r${++counter}`, updateTime: '2026-10-18T09:00:00.000Z' };
         return ok({ ...s.rules, issues });
       }
     }

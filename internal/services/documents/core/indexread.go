@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,6 +40,11 @@ type IndexRead struct {
 // every commit for its retention (Options.ChangelogRetention, an hour by default).
 var ErrIndexReadTooLong = &Error{Aborted, "The query ran too long to finish at its read time. Run it again."}
 
+// beginIndexRead opens an index read's snapshot and sets its planner settings (indexplans.go), in
+// one round trip: pgx sends BeginQuery as one simple query.
+var beginIndexRead = pgx.TxOptions{BeginQuery: strings.Join(
+	append([]string{"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"}, indexPlansLocal()...), "; ")}
+
 // BeginIndexRead begins an index read of db at its latest commit.
 func (s *PGStore) BeginIndexRead(ctx context.Context, db DB) (*IndexRead, error) {
 	if err := s.serving(); err != nil {
@@ -48,7 +54,7 @@ func (s *PGStore) BeginIndexRead(ctx context.Context, db DB) (*IndexRead, error)
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := s.pool.BeginTx(ctx, beginIndexRead)
 	if err != nil {
 		return nil, err
 	}
@@ -105,13 +111,16 @@ func (r *IndexRead) IndexID(ix index.Index, single bool) (id int64, ok bool) {
 // Scan returns the entries of an index in r, ordered by whole key, and how many stored entries
 // it read: as ScanIndex, in the read's snapshot.
 func (r *IndexRead) Scan(ctx context.Context, ir IndexRange) ([]IndexHit, int, error) {
-	if ir.Index > 0 {
-		i := slices.IndexFunc(r.cat.composites, func(c *composite) bool { return c.id == ir.Index })
-		if i < 0 || !r.cat.composites[i].ready {
-			return nil, 0, errIndexNotReady
-		}
+	if !r.ready(ir.Index) {
+		return nil, 0, errIndexNotReady
 	}
 	return scanEntries(ctx, r.q, r.db, ir)
+}
+
+// ready reports whether an index's entries are whole: a single-field index's, which has no row
+// (a negative id), or a READY composite's.
+func (r *IndexRead) ready(id int64) bool {
+	return id <= 0 || slices.ContainsFunc(r.cat.composites, func(c *composite) bool { return c.id == id && c.ready })
 }
 
 // DocumentsWithin returns the documents of the first of paths, in their order, as far as budget
@@ -123,25 +132,36 @@ func (r *IndexRead) DocumentsWithin(ctx context.Context, paths []Path, budget in
 	for i, p := range paths {
 		keys[i] = storedKey(nameKey(p))
 	}
-	rows, err := r.q.GetDocumentsWithin(ctx, queries.GetDocumentsWithinParams{ProjectNumber: r.db.Project, DatabaseID: r.db.ID,
-		Budget: int64(budget), NameKeys: keys})
+	sql, args := statement(func(q *queries.Queries) error {
+		_, err := q.GetDocumentsWithin(ctx, queries.GetDocumentsWithinParams{ProjectNumber: r.db.Project, DatabaseID: r.db.ID,
+			Budget: int64(budget), NameKeys: keys})
+		return err
+	})
+	rows, err := r.tx.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Document, len(rows))
-	for i, x := range rows {
-		p := paths[x.Ord-1]
-		if x.Name == nil {
-			out[i] = Document{Path: p}
+	defer rows.Close()
+	out := make([]Document, 0, len(paths))
+	for rows.Next() {
+		var ord int64
+		var x docRow
+		var ct, ut *time.Time
+		if err := rows.Scan(&ord, &x.name, &x.doc, &ct, &ut); err != nil {
+			return nil, err
+		}
+		if x.name == nil {
+			out = append(out, Document{Path: paths[ord-1]})
 			continue
 		}
-		d, err := docRow{name: x.Name, doc: x.Doc, createTime: *x.CreateTime, updateTime: *x.UpdateTime}.document()
+		x.createTime, x.updateTime = *ct, *ut
+		d, err := x.document()
 		if err != nil {
 			return nil, err
 		}
-		out[i] = d
+		out = append(out, d)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // ChangeScope is the documents a query reads: those of the collection CollectionID under Parent,

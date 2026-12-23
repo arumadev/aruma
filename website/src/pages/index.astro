@@ -107,7 +107,7 @@ const shots = [
             </div>
             <div class="copy-line reveal">
               <code><span class="dim">$</span> git clone {repo}.git &amp;&amp; docker compose up -d</code>
-              <button class="copy" type="button" data-copy={`git clone --branch v0.5.1 ${repo}.git && cd aruma\nprintf 'ARUMA_MASTER_KEY=%s\\nPOSTGRES_PASSWORD=%s\\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env\ndocker compose up -d`} aria-label="Copy the install commands">Copy</button>
+              <button class="copy" type="button" data-copy={`git clone --branch v0.5.2 ${repo}.git && cd aruma\nprintf 'ARUMA_MASTER_KEY=%s\\nPOSTGRES_PASSWORD=%s\\n' "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env\ndocker compose up -d --wait\ndocker compose logs aruma | grep code`} aria-label="Copy the install commands">Copy</button>
             </div>
           </div>
 
@@ -151,11 +151,12 @@ const shots = [
         <div class="wrap split">
           <div>
             <p class="kicker reveal">01 · How it works</p>
-            <h2 class="reveal">Swap one file.<br /><span class="muted">Ship the same app.</span></h2>
+            <h2 class="reveal">Swap the config file.<br /><span class="muted">Keep the SDK.</span></h2>
             <p class="body reveal">
               Create a project in the console, download its config file and put it where Firebase’s was. No emulator mode,
-              no fork of the SDK. For Auth, Realtime Database and Firestore on supported setups your application code does
-              not change. A few platforms need one small helper, listed in <a href={docs('sdks/')}>SDK packages</a>.
+              and most of your code stays. Web apps add one build plugin. Android and iOS apps add a redirect library and
+              set the Firestore host in code, and Storage on iOS uses a patched build of the official SDK. Each step is in
+              <a href={docs('sdks/')}>SDK packages</a>.
             </p>
             <ol class="steps reveal">
               <li><span><b>Run</b> one binary next to PostgreSQL.</span></li>
@@ -164,12 +165,13 @@ const shots = [
             </ol>
           </div>
           <div class="window diff-window reveal" id="diff">
-            <div class="win-bar"><i></i><i></i><i></i><span>firebase-config.js</span><em class="tag">1 line changed</em></div>
+            <div class="win-bar"><i></i><i></i><i></i><span>firebase-config.js</span><em class="tag">example</em></div>
             <pre><code><span class="k">const</span> app = initializeApp({'{'}
   projectId: <span class="s">"my-app"</span>,
-  apiKey: <span class="s">"AIza…"</span>,
-<span class="del">- databaseURL: <span class="s">"https://my-app.firebaseio.com"</span>,</span>
-<span class="add">+ databaseURL: <span class="s">"https://<span class="typed-url" data-text="db.your-domain.com">db.your-domain.com</span>"</span>,</span>
+<span class="del">- apiKey: <span class="s">"AIza…"</span>,</span>
+<span class="add">+ apiKey: <span class="s">"Aru…"</span>,</span>
+<span class="del">- databaseURL: <span class="s">"https://my-app-default-rtdb.firebaseio.com"</span>,</span>
+<span class="add">+ databaseURL: <span class="s">"https://my-app-default-rtdb.<span class="typed-url" data-text="rtdb.example.com">rtdb.example.com</span>"</span>,</span>
 {'}'});</code></pre>
           </div>
         </div>
@@ -222,8 +224,9 @@ const shots = [
           <p class="kicker reveal">03 · Services</p>
           <h2 class="reveal">Five Firebase services.<br /><span class="muted">One binary.</span></h2>
           <p class="body narrow reveal">
-            A service ships when it passes against the official SDKs, not before. Every difference we know of is written
-            down in <a href={docs('reference/known-differences/')}>known differences</a>.
+            Each service is tested with the official SDKs. Every difference we know of is written down in
+            <a href={docs('reference/known-differences/')}>known differences</a>, and what is not verified yet in
+            <a href={docs('testing/#what-is-not-verified-yet')}>testing</a>.
           </p>
           <div class="cards">
             {services.map((s) => (
@@ -322,7 +325,7 @@ const shots = [
             <a class="btn btn-ghost" href={repo}>View on GitHub</a>
           </div>
           <p class="fine reveal">
-            Pre-1.0. Aruma does not serve Cloud Functions, so don’t use callable functions with Aruma Auth.
+            Pre-1.0, for one server: it is down while it restarts, and there is no failover. Aruma does not serve Cloud Functions, so don’t use callable functions with Aruma Auth.
             See <a href={docs('reference/known-differences/')}>known differences</a>.
           </p>
         </div>

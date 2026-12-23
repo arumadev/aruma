@@ -39,8 +39,10 @@ type Options struct {
 
 // PGStore is Store on Postgres, schema documents (ADR-024).
 type PGStore struct {
-	pool     *pgxpool.Pool
-	q        *queries.Queries
+	pool *pgxpool.Pool
+	q    *queries.Queries
+	// reads runs a request's reads of documents, versions and the changelog (indexplans.go).
+	reads    indexReader
 	seq      *sequencer
 	location string
 	instance *Instance
@@ -64,6 +66,7 @@ func NewPGStore(pool *pgxpool.Pool, o Options) *PGStore {
 	return &PGStore{
 		pool:     pool,
 		q:        queries.New(pool),
+		reads:    indexReader{pool},
 		seq:      newSequencer(pool, cmp.Or(o.CommitConcurrency, DefaultCommitConcurrency), o.Notifier, cats, o.Instance),
 		location: cmp.Or(o.LocationID, DefaultLocation),
 		instance: o.Instance,
@@ -185,7 +188,7 @@ func (s *PGStore) read(ctx context.Context, db DB, t time.Time, build func(t tim
 // update_time), the document columns NULL on the one row of a read that found none. found is
 // false when the database has no sequencer row.
 func (s *PGStore) run(ctx context.Context, sql string, args []any, earliest bool) (head, []docRow, bool, error) {
-	rows, err := s.pool.Query(ctx, sql, args...)
+	rows, err := s.reads.Query(ctx, sql, args...)
 	if err != nil {
 		return head{}, nil, false, err
 	}
@@ -214,7 +217,7 @@ func (s *PGStore) run(ctx context.Context, sql string, args []any, earliest bool
 
 // rangeAt returns every document at t with a stored name key in [lo, hi].
 func (s *PGStore) rangeAt(ctx context.Context, db DB, lo, hi []byte, t time.Time) ([]docRow, error) {
-	rows, err := s.q.RangeAt(ctx, queries.RangeAtParams{ProjectNumber: db.Project, DatabaseID: db.ID, Lo: lo, Hi: hi, ReadTime: t})
+	rows, err := queries.New(s.reads).RangeAt(ctx, queries.RangeAtParams{ProjectNumber: db.Project, DatabaseID: db.ID, Lo: lo, Hi: hi, ReadTime: t})
 	if err != nil {
 		return nil, err
 	}

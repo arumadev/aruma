@@ -94,6 +94,7 @@ export interface PublishedRules {
   /** False while the project runs the locked default: nothing was ever published. */
   published: boolean;
   source: string;
+  /** The ruleset published, which the next publish names; empty or absent before the first. */
   rulesetName?: string;
   updateTime?: string;
   /** The warnings of a source just published. */
@@ -146,7 +147,9 @@ export const setCors = (p: string, cors: CorsRule[]) => request<{ cors: CorsRule
 
 export const getRules = (p: string, signal?: AbortSignal) => request<PublishedRules>(`${storage(p)}/rules`, { signal });
 
-export const publishRules = (p: string, source: string) => request<PublishedRules>(`${storage(p)}/rules`, { method: 'PUT', body: { source } });
+/** Publishes a source edited from `replaces`; ABORTED when other rules have been published since. */
+export const publishRules = (p: string, source: string, replaces: PublishedRules) =>
+  request<PublishedRules>(`${storage(p)}/rules`, { method: 'PUT', body: { source, rulesetName: replaces.rulesetName ?? '' } });
 
 export const validateRules = (p: string, source: string, signal?: AbortSignal) =>
   request<{ valid: boolean; issues: RuleIssue[] }>(`${storage(p)}/rules:validate`, { method: 'POST', body: { source }, signal });

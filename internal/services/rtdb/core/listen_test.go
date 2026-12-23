@@ -323,3 +323,34 @@ func TestListenStateRollsBack(t *testing.T) {
 	set(a, "/q/c", `3`, nil)
 	want(t, "after the failed batch", rec.take(), `d q/c t1 3`)
 }
+
+// A write queued right after a listen shares its batch. Its push must not overtake the listen's
+// ok: an SDK whose listen found nothing drops a merge, or a deeper write, that comes before the
+// ok, and then takes the ok to mean that the location is empty.
+func TestListenOkComesBeforeLaterWrites(t *testing.T) {
+	s := newTestService(t, newMemStore(), Options{})
+	a, _ := listenWith(t, s, "chat-app-default-rtdb", admin)
+	b, rec := listenWith(t, s, "chat-app-default-rtdb", admin)
+	set(a, "/warm", `1`, nil) // open the database
+
+	block, started := make(chan struct{}), make(chan struct{})
+	a.db.submit(&command{barrier: true, done: func(Result) { close(started); <-block }})
+	<-started
+	b.Listen("/room", nil, 0, "", func(_ []string, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		rec.add("ok listen")
+	})
+	done := make(chan struct{})
+	b.Update("/room", json.RawMessage(`{"m1":"hi","m2":"ho"}`), func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		rec.add("ok update")
+		close(done)
+	})
+	close(block)
+	<-done
+	want(t, "one batch", rec.take(), "ok listen", `m room {"m1":"hi","m2":"ho"}`, "ok update")
+}

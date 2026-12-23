@@ -459,6 +459,14 @@ func (b *bootStore) Scan(ctx context.Context, db documents.DB, r documents.ScanR
 	return s.Scan(ctx, db, r)
 }
 
+func (b *bootStore) Count(ctx context.Context, db documents.DB, r documents.CountRequest) (int64, time.Time, bool, error) {
+	s, err := b.get()
+	if err != nil {
+		return 0, time.Time{}, false, err
+	}
+	return s.Count(ctx, db, r)
+}
+
 func (b *bootStore) IndexCatalog(ctx context.Context, db documents.DB) (*index.Catalog, error) {
 	s, err := b.get()
 	if err != nil {

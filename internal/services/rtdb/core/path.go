@@ -2,6 +2,7 @@ package core
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // Path is a location in a database: its keys from the root, which is the empty Path. Paths
@@ -53,10 +54,11 @@ func ParsePath(s string) (Path, error) {
 	return p, nil
 }
 
-// ParseWritePath parses the path of a write, which may end in .priority to set a priority.
+// ParseWritePath parses the path of a write, which may end in .priority to set a priority;
+// ".priority" alone, as an update({".priority": 1}) names it, is that of the root.
 func ParseWritePath(s string) (Path, error) {
 	trimmed := strings.TrimRight(s, "/")
-	if base, ok := strings.CutSuffix(trimmed, "/"+PriorityKey); ok || trimmed == PriorityKey {
+	if base, ok := strings.CutSuffix(trimmed, PriorityKey); ok && (base == "" || strings.HasSuffix(base, "/")) {
 		p, err := ParsePath(base)
 		if err != nil {
 			return nil, err
@@ -70,10 +72,11 @@ func ParseWritePath(s string) (Path, error) {
 	return ParsePath(s)
 }
 
-// ValidKey reports whether k may name a child: not empty, and none of . # $ [ ] / or the
-// ASCII control characters (validation.ts:45). Its length is bounded by MaxPathBytes.
+// ValidKey reports whether k may name a child: not empty, valid UTF-8, which a REST path need
+// not be and Postgres refuses otherwise, and none of . # $ [ ] / or the ASCII control
+// characters (validation.ts:45). Its length is bounded by MaxPathBytes.
 func ValidKey(k string) bool {
-	if k == "" {
+	if k == "" || !utf8.ValidString(k) {
 		return false
 	}
 	for i := 0; i < len(k); i++ {

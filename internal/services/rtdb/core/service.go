@@ -7,11 +7,14 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -62,6 +65,8 @@ type Service struct {
 	// listeners live in this process, so a second one serving the same database would store
 	// writes its peer's listeners never hear of.
 	fenced atomic.Bool
+	// rulesMu orders the publishes of rules (setRules).
+	rulesMu sync.Mutex
 }
 
 // SetServing says whether this process may serve databases. The entry point turns it off at
@@ -226,13 +231,43 @@ func rulesErrorText(err error) string {
 // then is checked against the new ones and cancelled with c if they no longer permit it
 // (Database.recheckListens). Their .indexOn takes effect at once too.
 func (s *Service) SetRules(ctx context.Context, t Target, doc string) error {
+	return s.setRules(ctx, t, doc, nil)
+}
+
+// ErrRulesChanged is a publish over rules other than the ones it was edited from.
+var ErrRulesChanged = &Error{statusInvalidParameters, "The rules were published again since they were read. Read them again and retry.", http.StatusPreconditionFailed}
+
+// RulesETag identifies a rules document for ReplaceRules.
+func RulesETag(doc string) string {
+	sum := sha256.Sum256([]byte(doc))
+	return hex.EncodeToString(sum[:])
+}
+
+// ReplaceRules is SetRules for a document edited from the one with this RulesETag: when another
+// has been published since, it answers ErrRulesChanged and changes nothing.
+func (s *Service) ReplaceRules(ctx context.Context, t Target, doc, etag string) error {
+	return s.setRules(ctx, t, doc, &etag)
+}
+
+func (s *Service) setRules(ctx context.Context, t Target, doc string, etag *string) error {
 	rs, err := parseRules(doc)
 	if err != nil {
 		return err
 	}
-	if _, err := s.store.OpenDatabase(ctx, t.Project, t.Name); err != nil {
+	if s.fenced.Load() {
+		return ErrUnavailable // another process serves the databases, and would not see the change
+	}
+	// Publishes run one after the other, so the comparison holds until the new rules are saved,
+	// and the writer takes documents in the order they were saved.
+	s.rulesMu.Lock()
+	defer s.rulesMu.Unlock()
+	info, err := s.store.OpenDatabase(ctx, t.Project, t.Name)
+	if err != nil {
 		s.log.Error("rtdb: save rules", "database", t.Name, "error", err)
 		return ErrUnavailable
+	}
+	if etag != nil && *etag != RulesETag(info.Rules) {
+		return ErrRulesChanged
 	}
 	if err := s.store.SetRules(ctx, t.Project, t.Name, doc); err != nil {
 		s.log.Error("rtdb: save rules", "database", t.Name, "error", err)

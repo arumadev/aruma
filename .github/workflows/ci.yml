@@ -945,6 +945,8 @@ jobs:
           sudo apt-get install -y -q postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -q postgresql-client-18
-      # run.sh fetches the v0.4.0 tag and builds that release for the upgrade tests.
+      # run.sh fetches the previous release's tag and builds it for the upgrade tests.
       - name: Backup, restore, upgrade and rolling restart
         run: test/ops/run.sh -v
+      - name: Upgrade from v0.4.0
+        run: ARUMA_OLD_TAG=v0.4.0 test/ops/run.sh -v -run Upgrade

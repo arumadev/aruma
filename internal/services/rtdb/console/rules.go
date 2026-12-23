@@ -64,12 +64,13 @@ func (h *handlers) getRules(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"rules": doc})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"rules": doc, "etag": core.RulesETag(doc)})
 }
 
 // putRules checks a rules document and, once it loads, saves it as written (comments kept)
 // the way REST's PUT /.settings/rules.json does: the database's writer takes the new rules in
-// its order. A document that does not load is refused with every error and its position.
+// its order. A document that does not load is refused with every error and its position. etag is
+// optional: the one getRules answered with, to refuse (ABORTED) overwriting rules published since.
 func (h *handlers) putRules(w http.ResponseWriter, r *http.Request) {
 	t, err := h.target(r)
 	if err != nil {
@@ -77,7 +78,8 @@ func (h *handlers) putRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Rules string `json:"rules"`
+		Rules string  `json:"rules"`
+		ETag  *string `json:"etag"`
 	}
 	if err := httpx.DecodeJSON(r, &in, true); err != nil {
 		h.m.Fail(w, r, err)
@@ -87,7 +89,12 @@ func (h *handlers) putRules(w http.ResponseWriter, r *http.Request) {
 		h.m.Fail(w, r, rulesInvalid(err))
 		return
 	}
-	if err := h.svc.SetRules(r.Context(), t, in.Rules); err != nil {
+	if in.ETag != nil {
+		err = h.svc.ReplaceRules(r.Context(), t, in.Rules, *in.ETag)
+	} else {
+		err = h.svc.SetRules(r.Context(), t, in.Rules)
+	}
+	if err != nil {
 		if e := core.AsError(err); e.HTTP == http.StatusRequestEntityTooLarge {
 			h.m.Fail(w, r, apierr.Invalid("rules", "The rules are larger than this server accepts."))
 			return
@@ -95,5 +102,9 @@ func (h *handlers) putRules(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"rules": in.Rules})
+	if err := h.audit(r, t, "rtdb.rules.publish", t.Name, nil); err != nil {
+		h.m.Fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"rules": in.Rules, "etag": core.RulesETag(in.Rules)})
 }

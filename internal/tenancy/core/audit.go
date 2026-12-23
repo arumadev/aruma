@@ -93,7 +93,10 @@ func (s *Service) ListAudit(ctx context.Context, p *authn.Principal, ref string,
 }
 
 // Audit records an administrative action a data service took on a project, once it took
-// effect: Storage's dashboard writes and the upload sessions the dashboard issues (ADR-022 §15).
+// effect: what the dashboard changes in Auth, the Realtime Database, the Document Database and
+// Storage, and the upload sessions it issues (ADR-022 §15). The same changes through the Admin
+// SDKs and the public APIs are not recorded. The dashboard labels every action
+// (AuditScreen.tsx, dashboard/messages); internal/archtest checks that none lacks one.
 // details must never hold secrets.
 func (s *Service) Audit(ctx context.Context, p *authn.Principal, project int64, action, target string, details map[string]any) error {
 	if err := s.audit(ctx, s.q, p, project, action, target, details); err != nil {

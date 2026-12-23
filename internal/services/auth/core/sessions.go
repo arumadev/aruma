@@ -205,14 +205,37 @@ func (s *Service) VerifyIDToken(ctx context.Context, p Project, idToken string) 
 	if err != nil {
 		return User{}, c, err
 	}
-	if raw.Disabled {
-		return User{}, c, ErrUserDisabled
-	}
-	if c.Iat < raw.TokensValidAfter.Unix() || raw.CreatedAt.Unix() > c.Iat {
-		return User{}, c, ErrTokenExpired
+	if err := c.admits(raw); err != nil {
+		return User{}, c, err
 	}
 	u, err := s.loadUser(ctx, s.q, p, raw)
 	return u, c, err
+}
+
+// admits reports why the ID token does not act for the user as it stands: the account is
+// disabled, or its sessions were revoked (or the uid taken over by a new user) since the token.
+func (c IDClaims) admits(raw queries.AuthUser) error {
+	switch {
+	case raw.Disabled:
+		return ErrUserDisabled
+	case c.Iat < raw.TokensValidAfter.Unix() || raw.CreatedAt.Unix() > c.Iat:
+		return ErrTokenExpired
+	}
+	return nil
+}
+
+// lockTokenUser locks the user of a verified ID token for a change, and checks the token again on
+// the locked row: hashing a password takes long enough for a revocation to commit in between,
+// and a change it lets through would undo the password change that revoked the token.
+func (s *Service) lockTokenUser(ctx context.Context, q *queries.Queries, p Project, c IDClaims) (queries.AuthUser, error) {
+	raw, err := q.GetUserForUpdate(ctx, queries.GetUserForUpdateParams{ProjectNumber: p.Number, TenantID: p.Tenant, Uid: c.Sub})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return raw, ErrUserNotFound
+	}
+	if err != nil {
+		return raw, err
+	}
+	return raw, c.admits(raw)
 }
 
 // requireRecent refuses sensitive changes on a sign-in older than recentLogin.

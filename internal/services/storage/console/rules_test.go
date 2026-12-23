@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/arumadev/aruma/internal/services/storage/core"
-	tcore "github.com/arumadev/aruma/internal/tenancy/core"
 )
 
 const (
@@ -77,10 +76,9 @@ func TestRules(t *testing.T) {
 	}
 }
 
-// The publish and the read back through tenancy itself, as app wires it: a GET after a PUT reads
-// the ruleset the release points to with tenancy's GetRuleset (S5-A's), not rulesStub's.
-func TestRulesThroughTenancy(t *testing.T) {
-	e := newEnv(t, true, withTenancyRules())
+// A GET after a PUT reads the ruleset the release points to, and a refused PUT leaves it.
+func TestRulesReadBack(t *testing.T) {
+	e := newEnv(t, true)
 	if got := e.do(amalSession, "GET", path("/rules"), nil); got.code != http.StatusOK || got.json["published"] != false {
 		t.Fatalf("before any: %d %s", got.code, got.body)
 	}
@@ -100,6 +98,3 @@ func TestRulesThroughTenancy(t *testing.T) {
 		t.Errorf("after a refused publish: %s", got.body)
 	}
 }
-
-// The stub stands for tenancy's rulesets until S5-A: it must keep tenancy's interface.
-var _ Rules = (*tcore.Service)(nil)

@@ -8,15 +8,18 @@ import (
 
 // delivery is one push for one session, sent once the batch that made it has committed.
 type delivery struct {
-	sess *Session
-	push Push
+	sess    *Session
+	push    Push
+	command int // the index in the batch of the command that made it
 }
 
 // batchState collects what a batch will send, and how to undo the listener state it changed
 // should its transaction not commit.
 type batchState struct {
 	deliveries []delivery
-	undo       []func()
+	// command is the index of the command being applied.
+	command int
+	undo    []func()
 	// sent dedupes identical pushes to one session for one change: a session listening at
 	// a path and below it needs a write's push once.
 	sent map[sentKey]bool
@@ -42,7 +45,7 @@ func (b *batchState) deliver(s *Session, p Push) {
 		b.sent = map[sentKey]bool{}
 	}
 	b.sent[key] = true
-	b.deliveries = append(b.deliveries, delivery{s, p})
+	b.deliveries = append(b.deliveries, delivery{sess: s, push: p, command: b.command})
 }
 
 // rollback undoes the listener changes of a batch that did not commit, newest first.
@@ -66,17 +69,11 @@ func (b *batchState) rollback() {
 //     push. A write at or above its path replaces the whole window with a d push.
 func (d *Database) fanout(ctx context.Context, tx StoreTx, ch Change, b *batchState) error {
 	b.sent = nil
-	targets := []Path{ch.Path}
-	if ch.Merge != nil {
-		targets = targets[:0]
-		for _, c := range ch.Merge {
-			targets = append(targets, ch.Path.Join(c.Path))
-		}
-	}
+	targets := ch.targets()
 	seen := map[*listen]bool{}
 	var concerned []*listen
 	for _, t := range targets {
-		d.listeners.around(t, func(l *listen) {
+		d.listeners.root.around(t, func(l *listen) {
 			if !seen[l] {
 				seen[l] = true
 				concerned = append(concerned, l)

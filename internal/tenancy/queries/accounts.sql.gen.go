@@ -245,6 +245,29 @@ func (q *Queries) GetActiveSession(ctx context.Context, tokenHash []byte) (GetAc
 	return i, err
 }
 
+const holdAccount = `-- name: HoldAccount :one
+SELECT id, email, email_lower, password_hash, display_name, locale, disabled, created_at, updated_at FROM control.accounts WHERE id = $1 FOR SHARE
+`
+
+// Keeps the account's password and state as read until the transaction ends: a change of either
+// waits, then revokes what the transaction created.
+func (q *Queries) HoldAccount(ctx context.Context, id uuid.UUID) (ControlAccount, error) {
+	row := q.db.QueryRow(ctx, holdAccount, id)
+	var i ControlAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.EmailLower,
+		&i.PasswordHash,
+		&i.DisplayName,
+		&i.Locale,
+		&i.Disabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listAccessTokens = `-- name: ListAccessTokens :many
 SELECT id, account_id, name, prefix, token_hash, created_at, last_used_at, expires_at, revoked_at FROM control.access_tokens
 WHERE account_id = $1 AND revoked_at IS NULL
@@ -319,6 +342,44 @@ func (q *Queries) ListSessions(ctx context.Context, accountID uuid.UUID) ([]Cont
 	return items, nil
 }
 
+const lockAccount = `-- name: LockAccount :one
+SELECT id, email, email_lower, password_hash, display_name, locale, disabled, created_at, updated_at FROM control.accounts WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockAccount(ctx context.Context, id uuid.UUID) (ControlAccount, error) {
+	row := q.db.QueryRow(ctx, lockAccount, id)
+	var i ControlAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.EmailLower,
+		&i.PasswordHash,
+		&i.DisplayName,
+		&i.Locale,
+		&i.Disabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const rehashAccountPassword = `-- name: RehashAccountPassword :exec
+UPDATE control.accounts SET password_hash = $1, updated_at = now()
+WHERE id = $2 AND password_hash = $3
+`
+
+type RehashAccountPasswordParams struct {
+	PasswordHash string
+	ID           uuid.UUID
+	OldHash      string
+}
+
+// Only over the hash that was verified: a password changed meanwhile stays changed.
+func (q *Queries) RehashAccountPassword(ctx context.Context, arg RehashAccountPasswordParams) error {
+	_, err := q.db.Exec(ctx, rehashAccountPassword, arg.PasswordHash, arg.ID, arg.OldHash)
+	return err
+}
+
 const revokeAccessToken = `-- name: RevokeAccessToken :execrows
 UPDATE control.access_tokens SET revoked_at = now()
 WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL
@@ -388,6 +449,17 @@ func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const sessionRevoked = `-- name: SessionRevoked :one
+SELECT (revoked_at IS NOT NULL)::boolean AS revoked FROM control.sessions WHERE id = $1
+`
+
+func (q *Queries) SessionRevoked(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionRevoked, id)
+	var revoked bool
+	err := row.Scan(&revoked)
+	return revoked, err
 }
 
 const setAccountDisabled = `-- name: SetAccountDisabled :exec

@@ -1,6 +1,6 @@
 # Security
 
-Aruma holds other people's data and credentials, so this page says what it protects, what it assumes about you, and what independent reviews have found so far.
+Aruma holds other people's data and credentials, so this page says what it protects, what it assumes about you, and what its security reviews have found so far.
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md). Do not open a public issue.
 
@@ -44,7 +44,10 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md). Do not open a publ
 **Project isolation and API keys**
 
 - Using an API key as an admin identity: keys never reach an admin authenticator.
-- Using a restricted key from another site, address, app or API: key restrictions are enforced on every Auth request and on the Document Database's WebChannel handshake. The Document Database's REST and gRPC requests do not check the key, as production does not: a Firestore REST read with a made-up key and a valid ID token succeeds there. Security rules and the caller's identity decide access on those paths, as they do on the Realtime Database and Storage, which take no key. Website, Android and iOS restrictions rely on headers that a non-browser client can forge, so they limit accidental use, not a determined attacker. This is how Google's keys work too. An IP restriction reads `X-Forwarded-For` only from a trusted proxy.
+- Using a restricted key from another site, address, app or API: key restrictions are enforced on every Auth request and on the Document Database's WebChannel handshake.
+  - The Document Database's REST and gRPC requests do not check the key, as production does not: a Firestore REST read with a made-up key and a valid ID token succeeds there. Security rules and the caller's identity decide access on those paths, as they do on the Realtime Database and Storage, which take no key.
+  - Website, Android and iOS restrictions rely on headers that a non-browser client can forge, so they limit accidental use, not a determined attacker. This is how Google's keys work too.
+  - An IP restriction reads `X-Forwarded-For` only from a trusted proxy.
 - Reaching another project by changing a project number or ID: the project is resolved and its ownership checked at the entrance, and every query carries the project number.
 - Listing projects: anything the caller does not own returns the same `NOT_FOUND`.
 - Moving an app or key between projects by editing a request: identifiers are immutable, and the project comes from the resolved path, not the body.
@@ -85,16 +88,16 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md). Do not open a publ
 - Console sign-up is closed (`ARUMA_SIGNUP_OPEN=false`). The first owner is created with a one-time setup token from the log.
 - Console sessions expire after 30 minutes idle and 8 hours in total.
 - `/metrics` listens on `127.0.0.1:9464`, not on the public port.
-- The dev mailbox, SMTP to private addresses, and the Document Database dev switches are off unless `public_url` is on loopback.
+- The dev mailbox and SMTP to private addresses are off unless `public_url` is on loopback. `rtdb.dev_open_rules` and the Document Database's two dev switches are off everywhere, and refused unless `public_url` and `listen` are loopback addresses.
 - Realtime Database, Storage and the Document Database are off until you turn them on.
-- A new project's Storage rules deny all access until you deploy your own.
+- A new project's Realtime Database, Storage and Firestore rules deny all client access until you deploy your own.
 - Admin credentials on the Document Database are accepted only over TLS, or through a trusted proxy that sets `X-Forwarded-Proto: https`.
 
 ## What you must do
 
 - **Serve over TLS.** Put Aruma behind a TLS proxy, and set `ARUMA_PUBLIC_URL` to the https address. Storage logs a warning on plain http. Firebase Admin credentials are refused without TLS. See [Configuration](reference/configuration.md).
 - **Protect the master key.** Generate it with `openssl rand -base64 32`. Keep it out of the repository, and store it apart from your database backups. Anyone with the database and the master key can read everything.
-- **Back up both halves.** If you use Storage, run `aruma backup --storage-out`: it writes the database dump and an archive of the Storage files that dump names, from one snapshot. Without it, `aruma backup` dumps the database only. Restore both together, and test a restore. See [operations](guides/operations.md#docker).
+- **Back up both halves.** If you use Storage, run `aruma backup --storage-out`: it writes the database dump and an archive of the Storage files that dump names, from one snapshot. Without it, `aruma backup` dumps the database only. Restore both together, and test a restore. See [operations](guides/operations.md#backup-and-restore).
 - **Mount the Storage disk before the service starts.** Aruma refuses to boot on an empty data directory when the database expects files. Make the service wait for the mount.
 - **Set `trusted_proxies` correctly.** List only your own proxies. Make the proxy set `X-Forwarded-For` and `X-Forwarded-Proto` itself instead of passing the client's.
 - **Protect the database.** Use TLS to PostgreSQL if it is not on the same host. Where you can, run migrations with a separate role and give the server DML rights only, because the audit log is protected by a trigger that the table owner could disable: no row may be changed, and none younger than seven days deleted (retention deletes older ones, `retention.control_audit_days`).
@@ -107,7 +110,7 @@ Also out of scope today: phone sign-in, multi-factor authentication, email-link 
 
 ## Reviews
 
-Each final release from v0.1 to v0.3 had a security review by a reviewer who did not write the code. The reviewer reproduced each finding against a real server, and most fixes came with a test that failed before the fix and runs in CI. Severity labels are the reviewer's own. v0.4.0 was released without a release-wide review; the review of v0.5 covers its code.
+The repository records no outside audit; these are the project's own reviews. Each final release from v0.1 to v0.3 had one. Each finding was reproduced against a real server, and most fixes came with a test that failed before the fix and runs in CI. The severity labels are each review's own. v0.4.0 was released without a release-wide review; the review of v0.5 covers its code.
 
 ### v0.1: accounts, console and Auth
 
@@ -118,7 +121,7 @@ v0.1 was reviewed in three passes: the platform and console, the Auth service as
 - High: memory growth from an unbounded metrics label chosen by the client, and unbounded memory for failed-login emails of any length.
 - Medium: CLI tokens survived a password change; the per-email login delay could be bypassed with concurrent attempts; backups dropped the `sslmode` setting and weakened TLS.
 - Low: service-account token endpoint revealed account state before checking the signature; service tokens outlived their deleted key; password change had no attempt limit; backup files were created world-readable; CLI config file permissions; IPv6 rate limits were per address instead of per /64; one deletion edge case.
-- Informational, accepted: the audit log does not cover sign-in or denials; no cap on resources an owner can create (a self-hosted instance with known owners); `/status` shows the version.
+- Informational, accepted: the audit log does not cover sign-in, denials, or what the Admin SDKs and the public APIs change; no cap on resources an owner can create (a self-hosted instance with known owners); `/status` shows the version.
 
 **Auth service (3 high, 3 medium, 9 low, 9 informational).**
 
@@ -150,7 +153,7 @@ v0.1 was reviewed in three passes: the platform and console, the Auth service as
 
 Scope: the Realtime Database wire protocol, core, API, rules and console, plus the limits in configuration. Behavior was compared with Firebase, and a browser test covered the long-polling page.
 
-**Ten findings, all fixed.** The reviewer did not assign severities; the findings concern robustness and correctness.
+**Ten findings, all fixed.** The review assigned no severities; the findings concern robustness and correctness.
 
 - A client without read access could learn whether a guess of the data hash was right (conditional writes compared the hash before rules). It now checks read access first, then the hash, then write rules.
 - Long-poll requests found a session by ID alone, from any database. A session now stays on its own database.

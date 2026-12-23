@@ -99,6 +99,9 @@ func Wrap(cause error, code Code, format string, args ...any) *Error {
 	if code == Internal && IsUnavailable(cause) {
 		return &Error{Code: Unavailable, Message: UnavailableMessage, cause: cause}
 	}
+	if code == Internal && isBadText(cause) {
+		return &Error{Code: InvalidArgument, Message: "The request contains a NUL character or text that is not valid UTF-8.", cause: cause}
+	}
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...), cause: cause}
 }
 
@@ -158,6 +161,14 @@ func IsUnavailable(err error) bool {
 func isRequestBody(err error) bool {
 	var rb interface{ RequestBody() bool }
 	return errors.As(err, &rb) && rb.RequestBody()
+}
+
+// isBadText reports whether Postgres refused a value because text cannot hold it: a NUL or invalid
+// UTF-8 (22021), or \u0000 in JSON (22P05). The server writes neither of its own, so it came with
+// the request.
+func isBadText(err error) bool {
+	var sq interface{ SQLState() string }
+	return errors.As(err, &sq) && (sq.SQLState() == "22021" || sq.SQLState() == "22P05")
 }
 
 // WithDetails returns a copy of e carrying extra google.rpc detail messages.

@@ -1,6 +1,6 @@
 # Pointing mobile apps at Aruma
 
-Your Android, iOS and Flutter apps keep the official Firebase SDKs. You do not fork them and you do not change your app's Dart, Kotlin or Swift code to call Aruma. A few small Aruma packages redirect the SDKs' requests to your server, and the config files tell the SDKs which project and database to use.
+Your Android, iOS and Flutter apps keep the official Firebase SDKs. A few small Aruma packages redirect the SDKs' requests to your server, and the config files tell the SDKs which project and database to use. Two things need a line in your app's code: the Firestore host, and in Flutter reading a Storage link back (`fromArumaUrl`). Storage on iOS uses a patched build of the official SDK.
 
 The packages are not published to Maven, CocoaPods or pub.dev yet. Install them from your clone of this repository, as below and in [SDK packages](../sdks.md). In the paths below, `<aruma>` is your clone.
 

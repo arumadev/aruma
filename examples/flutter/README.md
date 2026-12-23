@@ -182,7 +182,17 @@ flutter test                # widget tests of every screen, on in-memory fakes o
 e2e/run.sh --runs 5         # the web build against a real Aruma, in Chromium
 ```
 
-[`e2e/run.sh`](e2e/run.sh) starts a fresh Aruma server from this repository (`test/smoke/genconfig -rtdb -storage -documents`, on a throwaway Postgres database), deploys `rules/` with `tool/deploy_rules.sh`, copies the app, gives the copy the server's `firebase_options.dart` and `aruma.json`, runs `tool/web.sh` and `flutter build web`, and drives the build with Playwright: two users in two browser contexts and a guest, through sign-up with a weak password, a wrong password, creating a team, a wrong code and joining by code, tasks seen live both ways and ticked off by the other user, a rules denial on screen, an attachment uploaded by one and downloaded by the other from an Aruma link, chat in order on both screens, presence that appears and goes (leaving the screen, and closing the browser), a guest who joins and writes, a profile picture added and removed, Arabic right to left, and a reload that keeps the session. Nothing may leave the machine: the Firebase JS SDK files that FlutterFire asks `www.gstatic.com` for are answered from the npm package of the same version. It needs Flutter, Go, Node, python3 and Postgres (`ARUMA_TEST_DATABASE_URL`). `--screenshots` also writes `docs/`.
+[`e2e/run.sh`](e2e/run.sh) starts a fresh Aruma server from this repository (`test/smoke/genconfig -rtdb -storage -documents`, on a throwaway Postgres database), deploys `rules/` with `tool/deploy_rules.sh`, copies the app, gives the copy the server's `firebase_options.dart` and `aruma.json`, runs `tool/web.sh` and `flutter build web`, and drives the build with Playwright: two users in two browser contexts and a guest, through
+
+- sign-up with a weak password, and a wrong password;
+- creating a team, a wrong code and joining by code;
+- tasks seen live both ways and ticked off by the other user, and a rules denial on screen;
+- an attachment uploaded by one and downloaded by the other from an Aruma link;
+- chat in order on both screens, and presence that appears and goes (leaving the screen, and closing the browser);
+- a guest who joins and writes, and a profile picture added and removed;
+- Arabic right to left, and a reload that keeps the session.
+
+Nothing may leave the machine: the Firebase JS SDK files that FlutterFire asks `www.gstatic.com` for are answered from the npm package of the same version. It needs Flutter, Go, Node, python3 and Postgres (`ARUMA_TEST_DATABASE_URL`). `--screenshots` also writes `docs/`.
 
 ## What was verified, and what was not
 

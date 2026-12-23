@@ -135,7 +135,8 @@ then does nothing.
   returned; Aruma returns an absolute URL to itself, so they reach Aruma either way.
 - **The fallback buffers bodies** up to 16 MiB. The patched FirebaseStorage does not go through it.
 - **Auth, and Storage as a fallback.** Firestore uses gRPC on its own sockets, not URLSession, so a
-  URLProtocol cannot redirect it. Later phases need another mechanism.
+  URLProtocol cannot redirect it. Set the Firestore host in code, as
+  [Using Firestore with Aruma](../../../docs/guides/firestore.md#android-ios-and-flutter) shows.
 - **The SDK's URLs are an implementation detail.** If a Firebase release moves Auth to new hosts
   or paths, they pass through unchanged and fail against Google with Aruma's API key. Nothing
   leaks to Aruma. Pin the Firebase version and run the conformance suite before upgrading.

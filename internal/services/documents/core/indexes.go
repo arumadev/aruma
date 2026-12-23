@@ -552,15 +552,21 @@ func (s *PGStore) ScanIndex(ctx context.Context, db DB, r IndexRange) ([]IndexHi
 	return hits, rd.ReadTime(), nil
 }
 
-// scanEntries reads the entries of r with q, in q's snapshot.
-func scanEntries(ctx context.Context, q *queries.Queries, db DB, r IndexRange) ([]IndexHit, int, error) {
-	lo, hi := []byte{}, []byte{value.KeyVersion + 1} // every key starts with the version byte
+// bounds are r's bounds on stored keys.
+func (r IndexRange) bounds() (lo, hi []byte) {
+	lo, hi = []byte{}, []byte{value.KeyVersion + 1} // every key starts with the version byte
 	if r.Lo != nil {
 		lo = lowerBound(r.Lo)
 	}
 	if r.Hi != nil {
 		hi = upperBound(r.Hi)
 	}
+	return lo, hi
+}
+
+// scanEntries reads the entries of r with q, in q's snapshot.
+func scanEntries(ctx context.Context, q *queries.Queries, db DB, r IndexRange) ([]IndexHit, int, error) {
+	lo, hi := r.bounds()
 	in := func(k []byte) bool {
 		return (r.Lo == nil || bytes.Compare(k, r.Lo) >= 0) && (r.Hi == nil || bytes.Compare(k, r.Hi) < 0)
 	}

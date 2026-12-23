@@ -81,6 +81,14 @@ type sourceBody struct {
 	Source string `json:"source"`
 }
 
+// publishBody is putRules's: the source and, to refuse overwriting rules published meanwhile,
+// the rulesetName getRules answered with ("" while nothing is published). Without it the publish
+// is unconditional.
+type publishBody struct {
+	Source      string  `json:"source"`
+	RulesetName *string `json:"rulesetName"`
+}
+
 func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 // getRules returns the published Firestore rules: the release's ruleset and its source. A
@@ -95,7 +103,7 @@ func (h *handlers) getRules(w http.ResponseWriter, r *http.Request) {
 	rel, err := h.opts.Rules.GetRelease(r.Context(), t.caller, t.project.ID, api.FirestoreRelease)
 	switch {
 	case apierr.CodeOf(err) == apierr.NotFound:
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"published": false, "source": ""})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"published": false, "source": "", "rulesetName": ""})
 		return
 	case err != nil:
 		h.m.Fail(w, r, err)
@@ -121,28 +129,24 @@ func source(rs tcore.Ruleset) string {
 // putRules saves a source as a ruleset and publishes it as cloud.firestore, so the next request
 // is judged by it. A source that does not compile is refused with its issues, and nothing is
 // saved; the warnings of one that compiles come back with it.
+// A publish that names a ruleset no longer published is ABORTED, and nothing is saved.
 func (h *handlers) putRules(w http.ResponseWriter, r *http.Request) {
 	t, err := h.target(r)
 	if err != nil {
 		h.m.Fail(w, r, err)
 		return
 	}
-	var in sourceBody
+	var in publishBody
 	if err := httpx.DecodeJSON(r, &in, true); err != nil {
 		h.m.Fail(w, r, err)
 		return
 	}
-	rs, issues, err := h.opts.Rules.CreateRuleset(r.Context(), t.caller, t.project.ID, rules.Firestore,
-		[]rules.File{{Name: rulesFile, Content: in.Source}})
+	rel, issues, err := h.opts.Rules.PublishRules(r.Context(), t.caller, t.project.ID, api.FirestoreRelease, rules.Firestore,
+		rules.File{Name: rulesFile, Content: in.Source}, in.RulesetName)
 	if err != nil {
 		if issues.Err() != nil {
 			err = rulesInvalid(issues)
 		}
-		h.m.Fail(w, r, err)
-		return
-	}
-	rel, err := h.opts.Rules.PublishRelease(r.Context(), t.caller, t.project.ID, api.FirestoreRelease, rs.Name)
-	if err != nil {
 		h.m.Fail(w, r, err)
 		return
 	}
